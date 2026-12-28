@@ -1,4 +1,4 @@
-"""Application-scoped clients and serialised document mutations."""
+"""Application-scoped clients and per-conversation locking for concurrent access."""
 
 import asyncio
 import logging
@@ -20,18 +20,36 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class Services:
-    """Share one registry and one operation lock within a single backend process."""
+    """Share one registry and per-conversation locks within a single backend process.
+
+    All retrieval and generation operations are lock-free. Only conversation
+    mutations (message saves, title updates, deletions) use per-conversation
+    locks so that concurrent requests to different conversations never block
+    each other.
+    """
 
     settings: Settings
     registry: DocumentRegistry
     ollama: OllamaClient
     qdrant: QdrantProvider
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     chats: ConversationStore = field(init=False)
+    _conv_locks: dict[UUID, asyncio.Lock] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         """Keep chat transcripts on the same configured persistent volume."""
         self.chats = ConversationStore(self.registry.path)
+
+    def conversation_lock(self, conversation_id: UUID) -> asyncio.Lock:
+        """Return the per-conversation lock, creating it on first access."""
+        if conversation_id not in self._conv_locks:
+            self._conv_locks[conversation_id] = asyncio.Lock()
+        return self._conv_locks[conversation_id]
+
+    def release_conversation_lock(self, conversation_id: UUID) -> None:
+        """Discard a conversation's lock after the conversation is deleted."""
+        self._conv_locks.pop(conversation_id, None)
 
     async def remove_private_document(self, document_id: UUID, excluded_chat: UUID) -> None:
         """Remove unshared private originals; preserve any shared-library evidence."""

@@ -3,6 +3,7 @@
 import mimetypes
 import os
 import tempfile
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from html import escape
 from pathlib import Path
@@ -292,6 +293,88 @@ class Workspace:
         session.drafts.pop(session.active_id, None)
         session.error = ""
         self.refresh(session)
+
+    def submit_stream(
+        self, session: Session, payload: dict[str, Any] | None
+    ) -> Iterator[tuple[str, Any]]:
+        """Like submit, but yields (type, data) tuples as the response streams.
+
+        Yields:
+        - ("status", "uploading") while uploading files
+        - ("status", "retrieving") while the backend retrieves context
+        - ("status", "generating") when LLM generation starts
+        - ("token", partial_answer_str) for each arriving token
+        - ("done", session) when the exchange is complete and saved
+        Raises BackendError on failure (caller should convert to session.error).
+        """
+        draft = read_draft(payload)
+        if not draft.text.strip() and not draft.files:
+            return
+        if session.key in session.pending:
+            raise BackendError(
+                "Retry or discard the unfinished submission before sending another question."
+            )
+        self.validate(session, draft)
+        if not session.active_id:
+            self.new(session, payload)
+        if session.conversation and session.conversation["status"] != "active":
+            raise BackendError("This conversation is awaiting deletion.")
+
+        session.drafts[session.key] = Draft(draft.text, draft.files.copy())
+        sub = Submission(draft)
+        session.pending[session.key] = sub
+
+        # Upload any attached files first (synchronous).
+        while sub.draft.files:
+            path = Path(sub.draft.files[0])
+            self.validate(session, Draft(files=[str(path)]))
+            yield ("status", "uploading")
+            self.client.upload_attachment(
+                session.active_id,  # type: ignore[arg-type]
+                path.name,
+                path.read_bytes(),
+                mimetypes.guess_type(path.name)[0] or "application/octet-stream",
+            )
+            sub.draft.files.pop(0)
+            self.refresh(session)
+
+        if not sub.draft.text.strip():
+            del session.pending[session.active_id]  # type: ignore[index]
+            session.drafts.pop(session.active_id, None)
+            return
+
+        partial = ""
+        completed = False
+        try:
+            for event in self.client.stream_message(
+                session.active_id,  # type: ignore[arg-type]
+                sub.draft.text,
+                sub.request_id,
+            ):
+                event_type = event.get("type")
+                if event_type == "status":
+                    yield ("status", event.get("status", ""))
+                elif event_type == "token":
+                    partial += event.get("content", "")
+                    yield ("token", partial)
+                elif event_type == "done":
+                    completed = True
+                    del session.pending[session.active_id]  # type: ignore[index]
+                    session.drafts.pop(session.active_id, None)
+                    session.error = ""
+                    # Update session from the returned conversation.
+                    conversation = event.get("conversation")
+                    if isinstance(conversation, dict):
+                        session.conversation = conversation
+                    self.refresh(session)
+                    yield ("done", session)
+                    break
+                elif event_type == "error":
+                    raise BackendError(event.get("detail", "Generation failed. Please retry."))
+        finally:
+            if not completed:
+                # Stream aborted or error — pending stays so user can retry/discard.
+                pass
 
     def discard(self, session: Session) -> None:
         """Discard only the selected chat's transient failed request."""

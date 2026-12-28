@@ -1,7 +1,9 @@
 """Small asynchronous adapter for Ollama's local HTTP API."""
 
+import json
 import logging
 import math
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -193,6 +195,57 @@ class OllamaClient:
         if not isinstance(content, str) or not content.strip():
             raise AppError("Ollama returned an empty or invalid answer.")
         return content.strip()
+
+    async def chat_stream(
+        self,
+        model: str,
+        messages: list[dict[str, str]],
+        temperature: float,
+        context_length: int,
+        answer_tokens: int,
+    ) -> AsyncIterator[str]:
+        """Stream tokens from a chat completion as an async iterator."""
+        try:
+            async with self.http.stream(
+                "POST",
+                "/api/chat",
+                json={
+                    "model": model,
+                    "messages": messages,
+                    "stream": True,
+                    "options": {
+                        "temperature": temperature,
+                        "num_ctx": context_length,
+                        "num_predict": answer_tokens,
+                    },
+                },
+            ) as response:
+                response.raise_for_status()
+                async for line in response.aiter_lines():
+                    if not line:
+                        continue
+                    try:
+                        data = json.loads(line)
+                    except ValueError:
+                        continue
+                    message = data.get("message")
+                    content = message.get("content") if isinstance(message, dict) else None
+                    if isinstance(content, str) and content:
+                        yield content
+                    if data.get("done"):
+                        break
+        except httpx.HTTPStatusError as exc:
+            logger.warning("ollama_request_failed", extra={"status_code": exc.response.status_code})
+            if exc.response.status_code == 404:
+                raise AppError(
+                    "The selected Ollama model is not installed. Install it locally first.",
+                    422,
+                    "model_not_found",
+                ) from exc
+            raise AppError("Ollama rejected the request. Check the local service logs.") from exc
+        except (httpx.HTTPError, ValueError) as exc:
+            logger.warning("ollama_unavailable", extra={"error_type": type(exc).__name__})
+            raise AppError("Ollama is unavailable or returned an invalid response.") from exc
 
     async def ping(self) -> bool:
         """Check service availability without loading a model."""

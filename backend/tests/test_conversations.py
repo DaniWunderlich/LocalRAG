@@ -292,3 +292,90 @@ def test_recovery_prunes_an_attachment_removed_during_interrupted_detach(harness
     harness.services.registry.save(meta.model_copy(update={"status": "deleting"}))
     harness.client.portal.call(harness.services.recover)  # type: ignore[union-attr]
     assert harness.client.get(f"/api/v1/conversations/{chat_id}").json()["document_ids"] == []
+
+
+def _stream_events(
+    harness: Harness, chat_id: str, question: str = "When is the release?"
+) -> list[dict]:
+    """Collect all SSE events from the streaming endpoint."""
+    request_id = str(uuid4())
+    with harness.client.stream(
+        "POST",
+        f"/api/v1/conversations/{chat_id}/messages/stream",
+        json={"message": question, "request_id": request_id},
+    ) as response:
+        assert response.status_code == 200, response.text
+        events = []
+        for line in response.iter_lines():
+            if line.startswith("data: "):
+                events.append(json.loads(line[6:]))
+        return events
+
+
+def test_stream_message_delivers_tokens_then_saves_conversation(harness: Harness) -> None:
+    chat_id = create(harness)
+    attach(harness, chat_id)
+    events = _stream_events(harness, chat_id)
+    types = [e["type"] for e in events]
+    assert "status" in types
+    assert "token" in types
+    assert types[-1] == "done"
+    done = events[-1]
+    messages = done["conversation"]["messages"]
+    assert len(messages) == 2
+    assert messages[0]["role"] == "user"
+    assert messages[1]["role"] == "assistant"
+    full_answer = "".join(e["content"] for e in events if e["type"] == "token")
+    assert full_answer == messages[1]["content"]
+
+
+def test_stream_message_idempotency(harness: Harness) -> None:
+    chat_id = create(harness)
+    attach(harness, chat_id)
+    request_id = str(uuid4())
+    for _ in range(2):
+        with harness.client.stream(
+            "POST",
+            f"/api/v1/conversations/{chat_id}/messages/stream",
+            json={"message": "When is the release?", "request_id": request_id},
+        ) as response:
+            events = [
+                json.loads(line[6:]) for line in response.iter_lines() if line.startswith("data: ")
+            ]
+    assert events[-1]["type"] == "done"
+    messages = events[-1]["conversation"]["messages"]
+    assert len(messages) == 2
+
+
+def test_stream_message_abort_does_not_save(harness: Harness) -> None:
+    """Closing the connection early must not persist a partial message."""
+    chat_id = create(harness)
+    attach(harness, chat_id)
+    request_id = str(uuid4())
+    with harness.client.stream(
+        "POST",
+        f"/api/v1/conversations/{chat_id}/messages/stream",
+        json={"message": "When is the release?", "request_id": request_id},
+    ) as response:
+        # Read only the first event then stop
+        for line in response.iter_lines():
+            if line.startswith("data: "):
+                break
+    conversation = harness.client.get(f"/api/v1/conversations/{chat_id}").json()
+    assert conversation["messages"] == []
+
+
+def test_stream_message_no_model_returns_error_event(harness: Harness) -> None:
+    """Force model="" by updating after creation, bypassing the creation default."""
+    response = harness.client.post("/api/v1/conversations", json={"model": "chat:test"})
+    chat_id = response.json()["conversation_id"]
+    # Directly clear the model to simulate a pre-configured-default record.
+    harness.client.patch(f"/api/v1/conversations/{chat_id}", json={"model": "chat:test"})
+    from uuid import UUID
+
+    conv = harness.services.chats.get(UUID(chat_id))
+    assert conv is not None
+    harness.services.chats.save(conv.model_copy(update={"model": ""}))
+    events = _stream_events(harness, chat_id)
+    assert events[-1]["type"] == "error"
+    assert events[-1]["code"] == "model_required"

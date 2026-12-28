@@ -8,12 +8,13 @@
 [![Gradio](https://img.shields.io/badge/UI-Gradio-F97316?logo=gradio&logoColor=white)](frontend/pyproject.toml)
 [![Docker Compose](https://img.shields.io/badge/Deployment-Docker_Compose-2496ED?logo=docker&logoColor=white)](deploy/compose.yaml)
 [![Tests: pytest](https://img.shields.io/badge/Tests-pytest-0A9EDC?logo=pytest&logoColor=white)](#tests)
+[![CI](https://github.com/DaniWunderlich/LocalRAG/actions/workflows/ci.yml/badge.svg)](https://github.com/DaniWunderlich/LocalRAG/actions/workflows/ci.yml)
 
 Chat with your documents, entirely on your own infrastructure. A Gradio interface
 connects FastAPI, Qdrant and your existing Ollama installation. No cloud AI account
 is required.
 
-Current release: **v0.3.0** - [Changelog](CHANGELOG.md).
+Current release: **v0.4.0** - [Changelog](CHANGELOG.md).
 
 ## What you can do
 

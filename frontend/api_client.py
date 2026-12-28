@@ -1,6 +1,8 @@
 """HTTP transport for the Gradio UI; all RAG logic belongs to the backend."""
 
+import json
 import os
+from collections.abc import Iterator
 from typing import Any
 
 import httpx
@@ -166,6 +168,47 @@ class BackendClient:
             json={"message": message, "request_id": request_id},
         )
         return result
+
+    def stream_message(
+        self,
+        conversation_id: str,
+        message: str,
+        request_id: str,
+    ) -> Iterator[dict[str, Any]]:
+        """Yield SSE events from the streaming endpoint until done or error."""
+        try:
+            with (
+                httpx.Client(
+                    base_url=self.base_url, timeout=self.timeout, trust_env=False
+                ) as client,
+                client.stream(
+                    "POST",
+                    f"/api/v1/conversations/{conversation_id}/messages/stream",
+                    json={"message": message, "request_id": request_id},
+                ) as response,
+            ):
+                if response.is_error:
+                    try:
+                        detail = response.json().get("detail")
+                    except ValueError, AttributeError:
+                        detail = None
+                    raise BackendError(
+                        detail
+                        if isinstance(detail, str)
+                        else "The backend could not complete the request."
+                    )
+                for line in response.iter_lines():
+                    if line.startswith("data: "):
+                        try:
+                            event: dict[str, Any] = json.loads(line[6:])
+                            yield event
+                        except ValueError, KeyError:
+                            continue
+        except httpx.HTTPError as exc:
+            raise BackendError(
+                "The backend is unavailable or the operation timed out. "
+                "Check the document library before retrying an upload."
+            ) from exc
 
     def import_conversation(
         self,

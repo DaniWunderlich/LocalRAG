@@ -1,13 +1,17 @@
 """Durable conversations, isolated evidence and idempotent follow-up messages."""
 
+import json
+import logging
+import re
 from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Response, UploadFile
+from fastapi.responses import StreamingResponse
 
 from rag.errors import AppError
-from rag.generation.generator import generate_answer
+from rag.generation.generator import generate_answer, generate_answer_stream
 from rag.ingestion.indexer import index_document
 from rag.ingestion.loader import load_document
 from rag.models import (
@@ -20,12 +24,14 @@ from rag.models import (
     ConversationUpdate,
     DocumentMeta,
     HistoryMessage,
+    Source,
 )
 from rag.retrieval.retriever import retrieve_chunks
 from rag.services import Services, get_services
 
 router = APIRouter(prefix="/api/v1/conversations", tags=["conversations"])
 Bundle = Annotated[Services, Depends(get_services)]
+logger = logging.getLogger(__name__)
 
 
 def require_conversation(conversation_id: UUID, services: Services) -> Conversation:
@@ -53,20 +59,19 @@ async def list_conversations(services: Bundle) -> list[ConversationSummary]:
 @router.post("", status_code=201)
 async def create_conversation(request: ConversationCreate, services: Bundle) -> Conversation:
     """Create a durable empty thread with private evidence by default."""
-    async with services.lock:
-        now = datetime.now(UTC)
-        conversation = Conversation(
-            conversation_id=uuid4(),
-            created_at=now,
-            updated_at=now,
-            model=request.model or services.settings.ollama_chat_model,
-            top_k=request.top_k or services.settings.rag_top_k,
-            temperature=services.settings.rag_temperature
-            if request.temperature is None
-            else request.temperature,
-        )
-        services.chats.save(conversation)
-        return conversation
+    now = datetime.now(UTC)
+    conversation = Conversation(
+        conversation_id=uuid4(),
+        created_at=now,
+        updated_at=now,
+        model=request.model or services.settings.ollama_chat_model,
+        top_k=request.top_k or services.settings.rag_top_k,
+        temperature=services.settings.rag_temperature
+        if request.temperature is None
+        else request.temperature,
+    )
+    services.chats.save(conversation)
+    return conversation
 
 
 @router.get("/{conversation_id}")
@@ -78,38 +83,37 @@ async def get_conversation(conversation_id: UUID, services: Bundle) -> Conversat
 @router.post("/import", status_code=201)
 async def import_conversation(request: ConversationImport, services: Bundle) -> Conversation:
     """Preserve the original session transcript without sending it back to an LLM."""
-    async with services.lock:
-        existing = services.chats.get(request.conversation_id)
-        if existing is not None:
-            return existing
-        now = datetime.now(UTC)
-        first_question = next(
-            (item.content for item in request.messages if item.role == "user"), "Imported chat"
-        )
-        conversation = Conversation(
-            conversation_id=request.conversation_id,
-            title=first_question[:70],
-            created_at=now,
-            updated_at=now,
-            model=request.model,
-            top_k=request.top_k or services.settings.rag_top_k,
-            temperature=services.settings.rag_temperature
-            if request.temperature is None
-            else request.temperature,
-            use_library=True,
-            messages=[
-                ConversationMessage(
-                    message_id=uuid4(),
-                    created_at=now,
-                    role=item.role,
-                    content=item.content,
-                    sources=item.sources,
-                )
-                for item in request.messages
-            ],
-        )
-        services.chats.save(conversation)
-        return conversation
+    existing = services.chats.get(request.conversation_id)
+    if existing is not None:
+        return existing
+    now = datetime.now(UTC)
+    first_question = next(
+        (item.content for item in request.messages if item.role == "user"), "Imported chat"
+    )
+    conversation = Conversation(
+        conversation_id=request.conversation_id,
+        title=first_question[:70],
+        created_at=now,
+        updated_at=now,
+        model=request.model,
+        top_k=request.top_k or services.settings.rag_top_k,
+        temperature=services.settings.rag_temperature
+        if request.temperature is None
+        else request.temperature,
+        use_library=True,
+        messages=[
+            ConversationMessage(
+                message_id=uuid4(),
+                created_at=now,
+                role=item.role,
+                content=item.content,
+                sources=item.sources,
+            )
+            for item in request.messages
+        ],
+    )
+    services.chats.save(conversation)
+    return conversation
 
 
 @router.patch("/{conversation_id}")
@@ -119,7 +123,7 @@ async def update_conversation(
     services: Bundle,
 ) -> Conversation:
     """Rename a thread or change only its explicitly supplied preferences."""
-    async with services.lock:
+    async with services.conversation_lock(conversation_id):
         conversation = require_active(conversation_id, services)
         updated = conversation.model_copy(
             update={
@@ -137,9 +141,10 @@ async def update_conversation(
 @router.delete("/{conversation_id}", status_code=204)
 async def delete_conversation(conversation_id: UUID, services: Bundle) -> Response:
     """Delete one chat and unshared private originals, preserving shared evidence."""
-    async with services.lock:
+    async with services.conversation_lock(conversation_id):
         conversation = require_conversation(conversation_id, services)
         await services.delete_conversation(conversation)
+    services.release_conversation_lock(conversation_id)
     return Response(status_code=204)
 
 
@@ -162,7 +167,7 @@ async def upload_attachment(
 ) -> DocumentMeta:
     """Index a private attachment, reusing identical content without leaking scope."""
     try:
-        async with services.lock:
+        async with services.conversation_lock(conversation_id):
             conversation = require_active(conversation_id, services)
             before = {meta.document_id for meta in services.registry.list()}
             meta = await load_document(file, services.registry, services.settings, in_library=False)
@@ -199,7 +204,7 @@ async def upload_attachment(
 @router.delete("/{conversation_id}/documents/{document_id}", status_code=204)
 async def detach_document(conversation_id: UUID, document_id: UUID, services: Bundle) -> Response:
     """Detach evidence; remove its original only when no library or other chat uses it."""
-    async with services.lock:
+    async with services.conversation_lock(conversation_id):
         conversation = require_active(conversation_id, services)
         if document_id not in conversation.document_ids:
             raise AppError("Attachment not found.", 404, "attachment_not_found")
@@ -224,7 +229,7 @@ async def send_message(
     services: Bundle,
 ) -> Conversation:
     """Ground a follow-up in this thread's evidence and commit the exchange atomically."""
-    async with services.lock:
+    async with services.conversation_lock(conversation_id):
         conversation = require_active(conversation_id, services)
         previous = next(
             (item for item in conversation.messages if item.message_id == request.request_id), None
@@ -293,3 +298,162 @@ async def send_message(
         )
         services.chats.save(conversation)
         return conversation
+
+
+def _sse(event: dict[str, object]) -> str:
+    """Format one SSE data frame."""
+    return f"data: {json.dumps(event, default=str)}\n\n"
+
+
+@router.post("/{conversation_id}/messages/stream")
+async def stream_message(
+    conversation_id: UUID,
+    request: ConversationSend,
+    services: Bundle,
+) -> StreamingResponse:
+    """Stream tokens as SSE events, saving the exchange only after full generation.
+
+    Events: status (retrieving|generating), token, done (with full conversation), error.
+    The conversation is not modified if the client disconnects before the done event.
+    """
+
+    async def event_stream() -> object:
+        saved = False
+        try:
+            conversation = require_active(conversation_id, services)
+            previous = next(
+                (m for m in conversation.messages if m.message_id == request.request_id), None
+            )
+            if previous is not None:
+                if previous.role != "user" or previous.content != request.message:
+                    yield _sse(
+                        {
+                            "type": "error",
+                            "code": "request_conflict",
+                            "detail": "This request ID belongs to another message.",
+                        }
+                    )
+                    return
+                yield _sse({"type": "done", "conversation": conversation.model_dump(mode="json")})
+                saved = True
+                return
+
+            if not conversation.model:
+                yield _sse(
+                    {
+                        "type": "error",
+                        "code": "model_required",
+                        "detail": "Choose a local chat model first.",
+                    }
+                )
+                return
+
+            document_ids = set(conversation.document_ids)
+            if conversation.use_library:
+                document_ids.update(
+                    meta.document_id for meta in services.registry.list() if meta.in_library
+                )
+
+            last_questions = [
+                item.content for item in conversation.messages if item.role == "user"
+            ][-2:]
+            query = ("\n".join([*last_questions, request.message]))[-8000:]
+
+            yield _sse({"type": "status", "status": "retrieving"})
+            sources = await retrieve_chunks(
+                query,
+                conversation.top_k,
+                services.ollama,
+                services.qdrant,
+                services.registry,
+                services.settings,
+                document_ids=document_ids,
+            )
+
+            history = [
+                HistoryMessage(role=item.role, content=item.content)
+                for item in conversation.messages[-12:]
+            ]
+
+            yield _sse({"type": "status", "status": "generating"})
+            token_stream, final_sources = await generate_answer_stream(
+                request.message,
+                sources,
+                conversation.model,
+                conversation.temperature,
+                services.ollama,
+                services.settings,
+                history=history,
+                allow_general=not document_ids,
+            )
+
+            full_answer = ""
+            async for token in token_stream:
+                full_answer += token
+                yield _sse({"type": "token", "content": token})
+
+            # Reject fabricated source labels.
+            invalid = [
+                v
+                for v in re.findall(r"\[Source (\d+)\]", full_answer)
+                if int(v) not in range(1, len(final_sources) + 1)
+            ]
+            if invalid:
+                yield _sse(
+                    {
+                        "type": "error",
+                        "code": "invalid_citation",
+                        "detail": "The model returned an unknown source reference.",
+                    }
+                )
+                return
+
+            answer_sources: list[Source] = final_sources
+
+            async with services.conversation_lock(conversation_id):
+                # Re-read conversation to apply idempotency check under the lock.
+                conversation = require_active(conversation_id, services)
+                if any(m.message_id == request.request_id for m in conversation.messages):
+                    yield _sse(
+                        {"type": "done", "conversation": conversation.model_dump(mode="json")}
+                    )
+                    saved = True
+                    return
+
+                now = datetime.now(UTC)
+                turns = [
+                    ConversationMessage(
+                        message_id=request.request_id,
+                        role="user",
+                        content=request.message,
+                        created_at=now,
+                    ),
+                    ConversationMessage(
+                        message_id=uuid4(),
+                        role="assistant",
+                        content=full_answer,
+                        sources=answer_sources,
+                        created_at=now,
+                    ),
+                ]
+                updated = conversation.model_copy(
+                    update={
+                        "messages": [*conversation.messages, *turns],
+                        "title": request.message[:70]
+                        if conversation.automatic_title and not conversation.messages
+                        else conversation.title,
+                        "updated_at": now,
+                    }
+                )
+                services.chats.save(updated)
+
+            yield _sse({"type": "done", "conversation": updated.model_dump(mode="json")})
+            saved = True
+
+        except AppError as exc:
+            yield _sse({"type": "error", "code": exc.code, "detail": exc.message})
+        finally:
+            if not saved:
+                logger.info("stream_aborted", extra={"conversation_id": str(conversation_id)})
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
