@@ -24,16 +24,15 @@ async def chat(
         raise AppError(
             "Select an installed chat model before asking a question.", 422, "model_required"
         )
-    async with services.lock:
-        has_documents = any(meta.in_library for meta in services.registry.list())
-        sources = await retrieve_chunks(
-            request.message,
-            request.top_k or settings.rag_top_k,
-            services.ollama,
-            services.qdrant,
-            services.registry,
-            settings,
-        )
+    has_documents = any(meta.in_library for meta in services.registry.list())
+    sources = await retrieve_chunks(
+        request.message,
+        request.top_k or settings.rag_top_k,
+        services.ollama,
+        services.qdrant,
+        services.registry,
+        settings,
+    )
     temperature = settings.rag_temperature if request.temperature is None else request.temperature
     return await generate_answer(
         request.message,

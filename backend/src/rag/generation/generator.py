@@ -2,6 +2,7 @@
 
 import logging
 import re
+from collections.abc import AsyncIterator
 from time import perf_counter
 
 from rag.config import Settings
@@ -116,3 +117,127 @@ async def generate_answer(
         "generation_completed", extra={"duration_ms": round((perf_counter() - started) * 1000)}
     )
     return ChatResponse(answer=answer, sources=sources)
+
+
+def _build_messages(
+    question: str,
+    system_prompt: str,
+    selected_history: list[dict[str, str]],
+    context: str,
+    *,
+    general_chat: bool,
+) -> list[dict[str, str]]:
+    """Shared prompt assembly for blocking and streaming generation."""
+    return [
+        {"role": "system", "content": system_prompt},
+        *selected_history,
+        {
+            "role": "user",
+            "content": question
+            if general_chat
+            else f"Document excerpts (JSON records):\n{context}\n\nQuestion: {question}",
+        },
+    ]
+
+
+async def _prepare_generation(
+    question: str,
+    chunks: list[Source],
+    model: str,
+    temperature: float,
+    ollama: OllamaClient,
+    settings: Settings,
+    history: list[HistoryMessage] | None,
+    *,
+    allow_general: bool,
+) -> tuple[list[dict[str, str]], list[Source], str, int, int] | None:
+    """Return (messages, sources, model_name, context_length, answer_tokens) or None for no-context."""
+    general_chat = allow_general and not chunks
+    if not chunks and not general_chat:
+        return None
+    system_prompt = GENERAL_SYSTEM_PROMPT if general_chat else SYSTEM_PROMPT
+    info = await ollama.model_info(model, "completion")
+    selected_history: list[dict[str, str]] = []
+    history_budget = min(1024, max(0, info.context_length // 6))
+    for turn in reversed(history or []):
+        content = re.sub(r"\[Source \d+\]", "", turn.content)
+        cost = count_tokens(content) + 8
+        if cost > history_budget:
+            break
+        history_budget -= cost
+        selected_history.insert(0, {"role": turn.role, "content": content})
+    while selected_history and selected_history[0]["role"] != "user":
+        selected_history.pop(0)
+    question_block = (
+        question if general_chat else f"Document excerpts (JSON records):\n\nQuestion: {question}"
+    )
+    overhead = (
+        count_tokens(system_prompt)
+        + count_tokens(question_block)
+        + 128
+        + sum(count_tokens(turn["content"]) + 8 for turn in selected_history)
+    )
+    context_length = min(
+        info.context_length,
+        settings.rag_context_tokens + overhead + settings.rag_answer_tokens + 1024,
+    )
+    budget = min(
+        settings.rag_context_tokens,
+        int((context_length - settings.rag_answer_tokens) / 1.25) - overhead,
+    )
+    if budget <= 0:
+        raise AppError(
+            "The question and output reserve exceed this model's context limit.",
+            422,
+            "context_limit",
+        )
+    context, sources = assemble_context(chunks, budget)
+    if not sources and not general_chat:
+        return None
+    messages = _build_messages(
+        question, system_prompt, selected_history, context, general_chat=general_chat
+    )
+    return messages, sources, info.name, context_length, settings.rag_answer_tokens
+
+
+async def generate_answer_stream(
+    question: str,
+    chunks: list[Source],
+    model: str,
+    temperature: float,
+    ollama: OllamaClient,
+    settings: Settings,
+    history: list[HistoryMessage] | None = None,
+    *,
+    allow_general: bool = False,
+) -> tuple[AsyncIterator[str], list[Source]]:
+    """Set up context and return (token_stream, sources) for streaming generation.
+
+    For the no-context case the stream yields the standard no-context message
+    and sources is empty. The caller accumulates tokens and validates citations.
+    """
+    prepared = await _prepare_generation(
+        question, chunks, model, temperature, ollama, settings, history, allow_general=allow_general
+    )
+    if prepared is None:
+
+        async def _no_context() -> AsyncIterator[str]:
+            yield NO_CONTEXT
+
+        return _no_context(), []
+
+    messages, sources, model_name, context_length, answer_tokens = prepared
+
+    started = perf_counter()
+
+    async def _stream() -> AsyncIterator[str]:
+        async for token in ollama.chat_stream(
+            model_name, messages, temperature, context_length, answer_tokens
+        ):
+            yield token
+        logger.info(
+            "generation_completed",
+            extra={"duration_ms": round((perf_counter() - started) * 1000)},
+        )
+
+    return _stream(), sources

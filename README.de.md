@@ -8,12 +8,13 @@
 [![Gradio](https://img.shields.io/badge/UI-Gradio-F97316?logo=gradio&logoColor=white)](frontend/pyproject.toml)
 [![Docker Compose](https://img.shields.io/badge/Deployment-Docker_Compose-2496ED?logo=docker&logoColor=white)](deploy/compose.yaml)
 [![Tests: pytest](https://img.shields.io/badge/Tests-pytest-0A9EDC?logo=pytest&logoColor=white)](#tests)
+[![CI](https://github.com/DaniWunderlich/LocalRAG/actions/workflows/ci.yml/badge.svg)](https://github.com/DaniWunderlich/LocalRAG/actions/workflows/ci.yml)
 
 Chatte mit deinen Dokumenten, vollständig auf deiner eigenen Infrastruktur. Eine
 Gradio-Oberfläche verbindet FastAPI, Qdrant und deine vorhandene Ollama-Installation.
 Du brauchst kein Konto bei einem Cloud-KI-Anbieter.
 
-Aktueller Release: **v0.3.0** – [Änderungsübersicht](CHANGELOG.md) (auf Englisch).
+Aktueller Release: **v0.4.0** – [Änderungsübersicht](CHANGELOG.md) (auf Englisch).
 
 ## Was du damit machen kannst
 

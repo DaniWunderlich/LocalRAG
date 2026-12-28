@@ -180,6 +180,13 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                 submission_status = gr.HTML(
                     visible=False, elem_id="submission-status", js_on_load=None
                 )
+                stop_generating = gr.Button(
+                    "Stop generating",
+                    visible=False,
+                    elem_id="stop-generating",
+                    size="sm",
+                    variant="stop",
+                )
                 with gr.Column(elem_id="composer-shell"):
                     composer = gr.MultimodalTextbox(
                         label="Message",
@@ -557,8 +564,15 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
             )
             return result
 
-        def working(session: Session) -> dict[Any, Any]:
-            text = escape(translate("Creating a reply…", session.language))
+        def working(session: Session, status: str = "") -> dict[Any, Any]:
+            status_map = {
+                "uploading": translate("Uploading…", session.language),
+                "retrieving": translate("Retrieving context…", session.language),
+                "generating": translate("Generating…", session.language),
+            }
+            text = escape(
+                status_map.get(status) or translate("Creating a reply…", session.language)
+            )
             return {
                 submission_status: gr.update(
                     value='<div class="response-pending" data-submitting="true" role="status" aria-live="polite" aria-atomic="true"><span class="thinking-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>'
@@ -566,21 +580,54 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                     + "</span></div>",
                     visible=True,
                 ),
+                stop_generating: gr.update(visible=True),
                 error: gr.update(visible=False),
             }
 
+        def _streaming_chat_messages(session: Session, partial: str) -> list[dict[str, str]]:
+            """Return the saved messages plus an in-progress assistant turn."""
+            saved = transcript(session)
+            if partial:
+                saved = [*saved, {"role": "assistant", "content": partial}]
+            return saved
+
         def submit(session: Session, payload: dict[str, Any] | None) -> Iterator[dict[Any, Any]]:
             session.remember(payload)
-            if payload and (str(payload.get("text") or "").strip() or payload.get("files")):
+            has_content = bool(
+                payload and (str(payload.get("text") or "").strip() or payload.get("files"))
+            )
+            if has_content:
                 yield working(session)
-            yield perform(session, payload, lambda: controller.submit(session, payload), True)
+            session.error = ""
+            try:
+                for update_type, data in controller.submit_stream(session, payload):
+                    if update_type == "status":
+                        yield {**working(session, str(data)), state: session}
+                    elif update_type == "token":
+                        partial = str(data)
+                        yield {
+                            state: session,
+                            chat: _streaming_chat_messages(session, partial),
+                            submission_status: gr.update(visible=True),
+                            stop_generating: gr.update(visible=True),
+                        }
+                    elif update_type == "done":
+                        break
+            except BackendError as failure:
+                session.error = str(failure)
+            except OSError:
+                session.error = "The temporary upload is unavailable. Attach the file again."
+            yield {**render(session, True), stop_generating: gr.update(visible=False)}
 
         def retry_submission(
             session: Session, payload: dict[str, Any] | None
         ) -> Iterator[dict[Any, Any]]:
             if session.key in session.pending:
                 yield working(session)
-            yield perform(session, payload, lambda: controller.retry(session), True)
+            yield {
+                **perform(session, payload, lambda: controller.retry(session), True),
+                stop_generating: gr.update(visible=False),
+            }
 
         def open_settings(session: Session, payload: dict[str, Any] | None) -> dict[Any, Any]:
             session.remember(payload)
@@ -747,6 +794,7 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
             manager_new_folder,
             submission_status,
             scope_notice,
+            stop_generating,
         ]
         outputs = list(dict.fromkeys([*outputs, *localized]))
         options: dict[str, Any] = {
@@ -871,7 +919,10 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
             queue=False,
             api_visibility="private",
         )
-        composer.submit(submit, inputs=[state, composer], trigger_mode="once", **options)
+        submit_event = composer.submit(
+            submit, inputs=[state, composer], trigger_mode="once", **options
+        )
+        stop_generating.click(None, cancels=[submit_event], api_visibility="private")
         settings.click(open_settings, inputs=[state, composer], **options)
         close.click(
             lambda: gr.update(visible=False),
