@@ -3,6 +3,10 @@
 GERMAN = {
     "A saved chat record is unreadable. Restore or repair it before opening it or removing private files.": "Ein gespeicherter Chat ist nicht lesbar. Stelle seine Datei wieder her oder repariere sie, bevor du ihn öffnest oder private Dateien entfernst.",
     "Creating a reply…": "Antwort wird erstellt…",
+    "Uploading…": "Wird hochgeladen…",
+    "Retrieving context…": "Kontext wird abgerufen…",
+    "Generating…": "Antwort wird generiert…",
+    "Stop generating": "Generierung stoppen",
     "General chat: ask any question, or attach documents for document answers.": "Allgemeiner Chat: Stelle eine Frage oder hänge Dokumente für dokumentbasierte Antworten an.",
     "The documents do not provide enough context to answer this question.": "Die ausgewählten Dokumente liefern nicht genügend Kontext, um diese Frage zu beantworten.",
     "Rename chat": "Chat umbenennen",

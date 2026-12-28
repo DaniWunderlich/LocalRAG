@@ -21,21 +21,20 @@ logger = logging.getLogger(__name__)
 async def upload_document(services: Bundle, file: Annotated[UploadFile, File()]) -> DocumentMeta:
     """Index synchronously; identical failed uploads retry their existing record."""
     try:
-        async with services.lock:
-            meta = await load_document(file, services.registry, services.settings)
-            logger.info(
-                "document_uploaded",
-                extra={"document_id": str(meta.document_id), "size_bytes": meta.size_bytes},
-            )
-            if meta.status == "indexed":
-                return meta
-            return await index_document(
-                meta,
-                services.registry,
-                services.ollama,
-                services.qdrant,
-                services.settings,
-            )
+        meta = await load_document(file, services.registry, services.settings)
+        logger.info(
+            "document_uploaded",
+            extra={"document_id": str(meta.document_id), "size_bytes": meta.size_bytes},
+        )
+        if meta.status == "indexed":
+            return meta
+        return await index_document(
+            meta,
+            services.registry,
+            services.ollama,
+            services.qdrant,
+            services.settings,
+        )
     finally:
         await file.close()
 
@@ -58,12 +57,11 @@ async def get_document(document_id: UUID, services: Bundle) -> DocumentMeta:
 @router.delete("/{document_id}", status_code=204)
 async def delete_document(document_id: UUID, services: Bundle) -> Response:
     """Hide the document, remove vectors and original, then remove its metadata."""
-    async with services.lock:
-        meta = await get_document(document_id, services)
-        services.registry.save(meta.model_copy(update={"status": "deleting"}))
-        await services.qdrant.delete_document(document_id)
-        services.registry.file_path(document_id).unlink(missing_ok=True)
-        services.registry.delete(document_id)
-        services.prune_missing_attachments()
-        logger.info("document_deleted", extra={"document_id": str(document_id)})
+    meta = await get_document(document_id, services)
+    services.registry.save(meta.model_copy(update={"status": "deleting"}))
+    await services.qdrant.delete_document(document_id)
+    services.registry.file_path(document_id).unlink(missing_ok=True)
+    services.registry.delete(document_id)
+    services.prune_missing_attachments()
+    logger.info("document_deleted", extra={"document_id": str(document_id)})
     return Response(status_code=204)

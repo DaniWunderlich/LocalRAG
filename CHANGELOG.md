@@ -5,6 +5,28 @@
 - Keep healthy chats and startup recovery available when a saved chat record is corrupt or unreadable; retain damaged originals, log only record identifiers, and block unsafe private-file cleanup until all references can be checked.
 - Apply `MAX_UPLOAD_BYTES` consistently to Gradio ingress and backend validation in Compose, and show the actual backend limit in German and English.
 
+## v0.4.0 — 2026-12-28
+
+### Added
+
+- **GitHub Actions CI**: Automated checks on every push and pull request, covering backend lint (ruff), backend tests with coverage, frontend lint, frontend unit tests, Playwright browser tests, Docker image builds and Compose configuration validation. CI status badge in both READMEs.
+- **Token streaming**: LLM responses stream token by token via a new `POST /api/v1/conversations/{id}/messages/stream` SSE endpoint. The frontend shows progressive output with live status labels (Retrieving context… / Generating…) and a Stop button that cancels in-flight generation without corrupting conversation history.
+- **Lock-free concurrency**: Replaced the global operation lock with per-conversation locks. Retrieval and generation now run fully concurrently across different conversations; only the final message save is serialised per conversation. Document uploads, deletions and library searches no longer block chat endpoints.
+
+### Changed
+
+- `BackendClient.stream_message()` added for SSE consumption.
+- `Workspace.submit_stream()` replaces the blocking `submit()`/`retry()` path for the chat composer.
+- `Services.lock` removed; `Services.conversation_lock(id)` and `Services.release_conversation_lock(id)` introduced.
+
+### Upgrade
+
+Rebuild both images; existing conversations, documents and vectors are unaffected:
+
+```powershell
+docker compose up -d --build --no-deps --wait backend frontend
+```
+
 ## v0.3.0 — 2026-11-13
 
 - Send chat messages with Enter and insert newlines with Shift+Enter, preserving input composition and preventing repeated-key submissions.

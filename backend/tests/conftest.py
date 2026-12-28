@@ -74,9 +74,14 @@ class OllamaStub:
             grounded = body["messages"][-1]["content"].startswith(
                 "Document excerpts (JSON records):"
             )
-            return httpx.Response(
-                200, json={"message": {"content": self.answer if grounded else self.general_answer}}
-            )
+            answer = self.answer if grounded else self.general_answer
+            if body.get("stream"):
+                lines = [
+                    json.dumps({"message": {"content": answer}, "done": False}),
+                    json.dumps({"message": {"content": ""}, "done": True}),
+                ]
+                return httpx.Response(200, text="\n".join(lines))
+            return httpx.Response(200, json={"message": {"content": answer}})
         return httpx.Response(404)
 
 
