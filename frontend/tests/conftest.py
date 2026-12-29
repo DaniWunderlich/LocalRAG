@@ -15,7 +15,7 @@ from api_client import BackendClient
 
 
 @pytest.fixture(autouse=True)
-def stream_message_uses_send_message():
+def stream_message_uses_send_message(request: pytest.FixtureRequest):
     """Fallback: stream_message calls send_message when no streaming server is available.
 
     In the isolated test environment there is no real backend, so the streaming
@@ -26,6 +26,10 @@ def stream_message_uses_send_message():
     checks) automatically inherit their patch because the fallback calls
     self.send_message at invocation time, not at fixture-setup time.
     """
+
+    if request.node.get_closest_marker("real_transport"):
+        yield
+        return
 
     def _fallback(
         self: BackendClient,

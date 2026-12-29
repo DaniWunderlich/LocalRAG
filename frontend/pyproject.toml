@@ -26,5 +26,6 @@ python_version = "3.14"
 strict = true
 
 [tool.pytest.ini_options]
+markers = ["real_transport: exercise the actual HTTP and SSE client methods"]
 testpaths = ["tests"]
 pythonpath = ["."]
