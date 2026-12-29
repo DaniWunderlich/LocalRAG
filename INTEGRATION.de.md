@@ -8,6 +8,11 @@ Sie verwendet den vorhandenen Dokumentbestand, Qdrant und Ollama. Private
 Chat-Anhänge, Gesprächsverläufe, Assistenten und Quellverzeichnisse gehören nicht
 zur Integrationsschnittstelle.
 
+Mit [Serverkonten](SERVER.de.md) können persönliche Tokens REST und MCP für eigene
+und benannt freigegebene KBs verwenden. Die statischen Tokens unten behalten ihre
+separate globale KB-Liste. Das Frontend nutzt im Servermodus individuelle Sitzungen;
+der interne Token bleibt ein Zugang für die Installationwartung.
+
 ## Zugriff einrichten
 
 Behalte deine vorhandene `.env` und ergänze die neuen Werte aus `.env.example`.
@@ -42,11 +47,12 @@ Starte zunächst mit einer leeren KB-Liste. Die Verwaltungs-API
 Trage die gewünschten IDs beispielsweise als
 `KNOWLEDGE_SERVICE_KB_IDS=["deine-echte-kb-uuid"]` ein und starte das Backend neu.
 
-Bei aktivierter Integration benötigen auch bisherige Backend-Endpunkte, `/docs`,
+Im lokalen Modus mit aktivierter Integration benötigen bisherige Backend-Endpunkte, `/docs`,
 `/redoc` und `/openapi.json` den internen Token. Gradio sendet ihn serverseitig;
 er wird nicht im Browser-Sitzungszustand gespeichert. Health Checks bleiben ohne
-Anmeldung erreichbar. Bei deaktivierter Integration bleibt der bisherige lokale
-Einzelbenutzermodus verfügbar.
+Anmeldung erreichbar. Ohne Serverkonten und Integration bleibt der bisherige lokale
+Einzelbenutzermodus verfügbar. Mit Serverkonten gelten die persönlichen Zugänge
+und Rechte aus der [Server-Anleitung](SERVER.de.md).
 
 ## Lokal starten
 

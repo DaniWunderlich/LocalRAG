@@ -168,8 +168,9 @@ Gemeinsame Dokumente lädst du unter **Bibliothek** hoch und aktivierst für den
 Chat **Gemeinsame Bibliothek einbeziehen**.
 
 Nur die Browseroberfläche wird über die lokale Loopback-Adresse veröffentlicht.
-Die Anwendung hat keine Authentifizierung; verwende sie in einer
-vertrauenswürdigen lokalen Umgebung.
+Der lokale Standardmodus benötigt kein Login. Für den privaten Serverbetrieb
+Konten und HTTPS gemäß [Server-Anleitung](SERVER.de.md) aktivieren. Dort sind auch
+KB-Lesefreigaben, persönliche API-/MCP-Tokens sowie Backup und Restore beschrieben.
 
 ## Aktualisieren, stoppen und Fehler untersuchen
 
@@ -203,7 +204,9 @@ erfordert eine kontrollierte Neuindexierung.
 Bibliotheksuploads werden im Hintergrund indexiert; private Chat-Anhänge werden
 noch synchron verarbeitet. Antworten werden gestreamt. Große Dokumente oder
 langsamere Modelle können Zeit benötigen. Das Backend läuft als einzelne Instanz
-und serialisiert Änderungen pro Chat. OCR und Mehrbenutzerkonten sind nicht enthalten.
+und serialisiert Änderungen pro Chat. OCR ist nicht enthalten. Optionale Serverkonten
+trennen die Benutzer; benannte KB-Freigaben erlauben Lesezugriff, während der Eigentümer
+die Inhalte verwaltet.
 Die optionale Wissensschnittstelle verwendet getrennte Betreiber-/Lese-/Schreibtokens
 und ausdrückliche KB-Freigaben. Quellenauszüge zeigen
 die dem Modell bereitgestellten Belege; die Antwortqualität und die korrekte

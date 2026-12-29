@@ -8,6 +8,11 @@ It uses the same documents, Qdrant index and Ollama installation as the interfac
 Private chat attachments, transcripts, assistants and document-source paths are
 outside the integration interface.
 
+With [server accounts](SERVER.md), personal tokens additionally work with REST and
+MCP using the account's own and named-shared KBs. The static tokens below retain
+their independent global KB allowlist. In server mode the frontend uses individual
+session credentials; the internal token remains an operator maintenance credential.
+
 ## Configure access
 
 Keep the existing `.env`. Add the settings below from `.env.example`.
@@ -41,8 +46,8 @@ Read tokens cannot use indexing routes or existing management endpoints. Even
 the write token cannot access private chats or unshared documents. MCP exposes
 only the six read-only tools below, regardless of which integration token is used.
 
-When enabled, existing backend APIs, `/docs`, `/redoc` and `/openapi.json` require
-the internal token. Gradio sends it server-side; it is never part of browser
+In local mode with the service enabled, existing backend APIs, `/docs`, `/redoc`
+and `/openapi.json` require the internal token. Gradio sends it server-side; it is never part of browser
 session state. Health probes remain anonymous. With integrations disabled, the
 original local trusted-user mode remains available.
 

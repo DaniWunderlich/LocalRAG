@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Slice 8 — Private server and recovery
+
+- Optional accounts with Argon2id passwords, revocable browser/API credentials,
+  administrator account management and personal preferences in SQLite.
+- Per-user ownership across REST, MCP and Gradio; named read-only KB sharing,
+  per-user deduplication and administrator-assigned source directories.
+- Restartable ownership migration with original JSON backups and a guard against
+  silently disabling authentication on an existing multi-user installation.
+- Offline backups with originals, chats, profiles, accounts, safe configuration
+  and Qdrant snapshots; validated restores into fresh targets, session revocation,
+  paused sources and an explicit original-file rebuild mode.
+- Exclusive writer/maintenance locks, configurable Compose resource limits and
+  external Qdrant access, with bilingual server, proxy and update runbooks.
+
 ### Slice 7 — Knowledge service
 
 - Opt-in REST v1 integration API for explicitly shared KBs: discovery, paginated

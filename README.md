@@ -40,6 +40,9 @@ Current release: **v0.8.0** - [Changelog](CHANGELOG.md).
 - Optionally share selected Knowledge Bases through a **token-protected REST API
   and MCP server** for local tools and automations. Integration clients cannot
   access private chats or attachments. See the [integration guide](INTEGRATION.md).
+- Enable **private server accounts**, named read-only KB sharing and personal
+  API/MCP tokens. Back up originals, chats, accounts and the Qdrant index together
+  and restore into new targets. See the [server guide](SERVER.md).
 - Summarise, compare or extract information from selected indexed documents,
   using Markdown, tables or validated JSON. Analysis uses all selected chunks;
   oversized selections return a context-limit message. Select fewer/smaller
@@ -162,8 +165,9 @@ Open **[http://localhost:8501](http://localhost:8501)**, choose a chat model, an
 a question. Use the **+** in the composer to attach documents, or upload shared
 documents under **Library** and enable **Include shared library** for the chat.
 
-Only the browser interface is published, on loopback. The app has no
-authentication; use it in a trusted local environment.
+Only the browser interface is published, on loopback. The default local mode has
+no login. For private server access, enable accounts and HTTPS as described in
+the [server guide](SERVER.md).
 
 ## Update, stop and troubleshoot
 
@@ -196,7 +200,8 @@ volumes together. Changing the embedding model requires a controlled reindex.
 Library uploads are indexed in the background; private chat attachments still
 index synchronously. Answers stream as they are generated. Large documents or
 slower models can take time. The backend serialises mutations per chat and runs
-as a single instance. OCR and multi-user accounts are not included. The optional
+as a single instance. OCR is not included. Optional server accounts isolate users;
+shared KBs grant named read access and remain managed by their owner. The optional
 knowledge service uses separate operator/read/write tokens and explicit KB sharing.
 Source excerpts show the evidence supplied to the model; answer quality and
 citation compliance still depend on the chosen model.
