@@ -37,6 +37,8 @@ Current release: **v0.8.0** - [Changelog](CHANGELOG.md).
   edit a user message or regenerate an answer in a new branch, and download chats
   as Markdown or JSON with their original source excerpts.
 - Compare two installed local models without changing the saved transcript.
+  This also works directly after **New chat**, using general model knowledge.
+  A selected saved chat supplies its history, document scope and settings.
 - Optionally share selected Knowledge Bases through a **token-protected REST API
   and MCP server** for local tools and automations. Integration clients cannot
   access private chats or attachments. See the [integration guide](INTEGRATION.md).
