@@ -243,6 +243,37 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                 )
                 upload = gr.Button("Add to library", variant="primary")
                 library_hint = gr.Markdown(elem_id="library-upload-hint")
+                with gr.Accordion("Knowledge bases", open=True, elem_id="kb-panel"):
+                    kb_filter = gr.Dropdown(
+                        label="Filter by knowledge base",
+                        choices=[],
+                        value=None,
+                        allow_custom_value=False,
+                        interactive=True,
+                        elem_id="kb-filter",
+                    )
+                    kb_table = gr.Dataframe(
+                        headers=["Name", "Documents"],
+                        datatype=["str", "number"],
+                        type="array",
+                        interactive=False,
+                        max_height=160,
+                        elem_id="kb-table",
+                    )
+                    kb_selection = gr.Textbox(label="Selected knowledge base", interactive=False)
+                    with gr.Row():
+                        kb_new_name = gr.Textbox(
+                            label="New knowledge base name",
+                            placeholder="Name…",
+                            max_length=120,
+                            show_label=False,
+                            scale=4,
+                        )
+                        kb_create = gr.Button("Create", size="sm", scale=1)
+                    kb_delete_confirm = gr.Checkbox(
+                        label="Delete this knowledge base (documents stay in library)"
+                    )
+                    kb_delete = gr.Button("Delete knowledge base", size="sm", variant="stop")
                 find_document = gr.Textbox(
                     label="Find a document", placeholder="Find a document", show_label=False
                 )
@@ -284,6 +315,13 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
             chat_name = gr.Textbox(label="Chat name", max_length=120)
             top_k = gr.Slider(1, 20, step=1, value=5, label="Maximum source excerpts")
             temperature = gr.Slider(0, 1, step=0.05, value=0.2, label="Temperature")
+            chat_kb_selector = gr.CheckboxGroup(
+                label="Knowledge bases to search",
+                choices=[],
+                value=[],
+                interactive=True,
+                elem_id="chat-kb-selector",
+            )
             with gr.Row():
                 save = gr.Button("Save changes", variant="primary")
                 close = gr.Button("Close", elem_id="close-chat-settings")
@@ -444,6 +482,31 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                 delete_chat: gr.update(interactive=bool(session.active_id)),
                 delete_confirm: False,
             }
+            # KB components
+            kb_choices = [(kb["name"], kb["knowledge_base_id"]) for kb in session.kbs]
+            filter_choices = [("All knowledge bases", "")] + kb_choices
+            conv_kb_ids: list[str] = (
+                [str(k) for k in conversation.get("knowledge_base_ids", [])] if conversation else []
+            )
+            dynamic[kb_table] = [[kb["name"], kb.get("document_count", 0)] for kb in session.kbs]
+            dynamic[kb_selection] = next(
+                (
+                    kb["name"]
+                    for kb in session.kbs
+                    if kb["knowledge_base_id"] == session.selected_kb_id
+                ),
+                "",
+            )
+            dynamic[kb_filter] = gr.update(
+                choices=filter_choices,
+                value=session.kb_filter or "",
+            )
+            dynamic[kb_delete_confirm] = False
+            dynamic[chat_kb_selector] = gr.update(
+                choices=kb_choices,
+                value=conv_kb_ids,
+                visible=bool(conversation and conversation.get("use_library")),
+            )
             # Merge localized properties with dynamic values so labels survive updates.
             for component, value in dynamic.items():
                 if component in values and isinstance(value, dict):
@@ -642,12 +705,18 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
             model: str | None,
             count: float,
             heat: float,
+            kb_ids: list[str] | None,
         ) -> dict[Any, Any]:
-            result = perform(
-                session,
-                payload,
-                lambda: controller.save_settings(session, name, model, int(count), heat),
-            )
+            def apply() -> None:
+                controller.save_settings(session, name, model, int(count), heat)
+                # Persist the selected KBs separately
+                if session.active_id and kb_ids is not None:
+                    session.conversation = controller.client.update_conversation(
+                        session.active_id,
+                        knowledge_base_ids=[str(k) for k in kb_ids],
+                    )
+
+            result = perform(session, payload, apply)
             result[settings_panel] = gr.update(visible=bool(session.error))
             return result
 
@@ -676,6 +745,41 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                 document_selection: "",
                 delete_document_confirm: False,
             }
+
+        def filter_by_kb(session: Session, kb_id: str) -> dict[Any, Any]:
+            session.kb_filter = kb_id or ""
+            return {
+                state: session,
+                document_table: document_rows(
+                    controller.visible_documents(session), session.language
+                ),
+                document_selection: "",
+                delete_document_confirm: False,
+            }
+
+        def select_kb(session: Session, event: gr.SelectData) -> dict[Any, Any]:
+            index = event.index[0] if isinstance(event.index, (list, tuple)) else event.index
+            if isinstance(index, int) and 0 <= index < len(session.kbs):
+                selected = session.kbs[index]
+                session.selected_kb_id = selected["knowledge_base_id"]
+                return {
+                    state: session,
+                    kb_selection: selected["name"],
+                    kb_delete_confirm: False,
+                }
+            return {state: session}
+
+        def create_kb(session: Session, name: str) -> dict[Any, Any]:
+            result = perform(session, None, lambda: controller.create_kb(session, name, ""))
+            result[kb_new_name] = ""
+            return result
+
+        def remove_kb(session: Session, confirmed: bool) -> dict[Any, Any]:
+            return perform(
+                session,
+                None,
+                lambda: controller.delete_kb(session, session.selected_kb_id or "", confirmed),
+            )
 
         def select_document(session: Session, event: gr.SelectData) -> dict[Any, Any]:
             index = event.index[0] if isinstance(event.index, (list, tuple)) else event.index
@@ -795,6 +899,11 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
             submission_status,
             scope_notice,
             stop_generating,
+            kb_table,
+            kb_selection,
+            kb_filter,
+            kb_delete_confirm,
+            chat_kb_selector,
         ]
         outputs = list(dict.fromkeys([*outputs, *localized]))
         options: dict[str, Any] = {
@@ -939,7 +1048,7 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
         )
         save.click(
             save_settings,
-            inputs=[state, composer, chat_name, chat_model, top_k, temperature],
+            inputs=[state, composer, chat_name, chat_model, top_k, temperature, chat_kb_selector],
             **options,
         )
         delete_chat.click(remove_chat, inputs=[state, composer, delete_confirm], **options)
@@ -964,6 +1073,10 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
         )
         find_chat.input(filter_chats, inputs=[state, find_chat], **options)
         find_document.input(filter_documents, inputs=[state, find_document], **options)
+        kb_filter.input(filter_by_kb, inputs=[state, kb_filter], **options)
+        kb_table.select(select_kb, inputs=[state], **options)
+        kb_create.click(create_kb, inputs=[state, kb_new_name], **options)
+        kb_delete.click(remove_kb, inputs=[state, kb_delete_confirm], **options)
         document_table.select(select_document, inputs=[state], **options)
         attachment_table.select(select_attachment, inputs=[state], **options)
         upload.click(upload_documents, inputs=[state, composer, library_upload], **options)

@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+## v0.5.0 — 2026-12-28
+
+### Added
+
+- **Knowledge Bases**: Logical groups to organise library documents.
+  - Create, rename and delete knowledge bases from the Library tab.
+  - Assign or remove documents from multiple knowledge bases.
+  - Every newly uploaded library document is automatically assigned to the **Default Library** knowledge base.
+  - Existing library documents are migrated to Default Library on first startup after the upgrade.
+  - Filter the document table by knowledge base.
+- **Per-chat KB selection**: Each saved chat can target specific knowledge bases from its settings panel. When no KBs are selected but *Include shared library* is on, all library documents are searched (backward-compatible behaviour).
+- **Document tags**: `tags` field on `DocumentMeta` for future filtering (populated via API).
+- 12 new backend tests covering KB CRUD, document assignment, KB-filtered retrieval and migration.
+
+### API
+
+New endpoints under `/api/v1/knowledge-bases`:
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/api/v1/knowledge-bases` | List all KBs with document counts |
+| POST | `/api/v1/knowledge-bases` | Create a KB |
+| GET | `/api/v1/knowledge-bases/{id}` | Get a KB |
+| PATCH | `/api/v1/knowledge-bases/{id}` | Rename / update description |
+| DELETE | `/api/v1/knowledge-bases/{id}` | Delete a KB |
+| POST | `/api/v1/knowledge-bases/{id}/documents/{doc_id}` | Add document to KB |
+| DELETE | `/api/v1/knowledge-bases/{id}/documents/{doc_id}` | Remove document from KB |
+
+### Upgrade
+
+```powershell
+docker compose up -d --build --no-deps --wait backend frontend
+```
+
+Existing documents are automatically assigned to **Default Library** at startup. No reindexing is required. Existing chats continue to work: `use_library=True` with no KB selection still searches all library documents.
 - Keep healthy chats and startup recovery available when a saved chat record is corrupt or unreadable; retain damaged originals, log only record identifiers, and block unsafe private-file cleanup until all references can be checked.
 - Apply `MAX_UPLOAD_BYTES` consistently to Gradio ingress and backend validation in Compose, and show the actual backend limit in German and English.
 

@@ -50,6 +50,7 @@ class BackendDouble:
             "top_k": top_k,
             "temperature": temperature,
             "use_library": False,
+            "knowledge_base_ids": [],
             "messages": [],
             "document_ids": [],
             "status": "active",
@@ -129,6 +130,7 @@ def fake_backend() -> Iterator[BackendDouble]:
         "upload_attachment": backend.upload,
         "send_message": backend.send,
         "documents": lambda: [],
+        "knowledge_bases": lambda: [],
         "request": lambda *args, **kwargs: {"status": "ready"},
     }
     with ExitStack() as stack:

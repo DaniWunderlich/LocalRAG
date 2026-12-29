@@ -46,6 +46,7 @@ class Session:
     conversation: dict[str, Any] | None = None
     summaries: list[dict[str, Any]] = field(default_factory=list)
     documents: list[dict[str, Any]] = field(default_factory=list)
+    kbs: list[dict[str, Any]] = field(default_factory=list)
     attachments: list[dict[str, Any]] = field(default_factory=list)
     models: list[str] = field(default_factory=list)
     model: str = ""
@@ -54,12 +55,15 @@ class Session:
     max_upload_bytes: int = field(default_factory=upload_limit)
     show_sources: bool = True
     new_use_library: bool = False
+    new_kb_ids: list[str] = field(default_factory=list)
     initialised: bool = False
     error: str = ""
     service_notice: str = ""
     chat_query: str = ""
     library_query: str = ""
+    kb_filter: str = ""
     selected_document: str | None = None
+    selected_kb_id: str | None = None
     selected_attachment: str | None = None
     language: str = "en"
     managed_id: str | None = None
@@ -196,6 +200,7 @@ class Workspace:
         """Read current backend records while preserving drafts and unfinished requests."""
         session.summaries = self.client.conversations()
         session.documents = self.client.documents()
+        session.kbs = self.client.knowledge_bases()
         if session.active_id:
             if session.active_id not in {item["conversation_id"] for item in session.summaries}:
                 session.active_id = None
@@ -456,11 +461,7 @@ class Workspace:
 
     def visible_documents(self, session: Session) -> list[dict[str, Any]]:
         """Apply the same filter to the library table and its selection mapping."""
-        return [
-            item
-            for item in session.documents
-            if session.library_query.casefold() in item["filename"].casefold()
-        ]
+        return self.visible_documents_in_kb(session)
 
     def upload_library(self, session: Session, files: list[str] | None) -> None:
         """Index shared originals through the existing backend upload endpoint."""
@@ -496,4 +497,54 @@ class Workspace:
             raise BackendError("Select a chat attachment and confirm its removal.")
         self.client.detach(session.active_id, str(session.selected_attachment))
         session.selected_attachment = None
+        self.refresh(session)
+
+    def visible_documents_in_kb(self, session: Session) -> list[dict[str, Any]]:
+        """Apply text filter and optional KB filter to the library table."""
+        return [
+            item
+            for item in session.documents
+            if session.library_query.casefold() in item["filename"].casefold()
+            and (not session.kb_filter or session.kb_filter in item.get("knowledge_base_ids", []))
+        ]
+
+    def create_kb(self, session: Session, name: str, description: str) -> None:
+        """Create a new knowledge base and refresh the KB list."""
+        name = name.strip()
+        if not name:
+            raise BackendError("Enter a name for the knowledge base.")
+        if len(name) > 120:
+            raise BackendError("Knowledge base names may contain up to 120 characters.")
+        self.client.create_knowledge_base(name, description.strip())
+        self.refresh(session)
+
+    def delete_kb(self, session: Session, kb_id: str, confirmed: bool) -> None:
+        """Delete a knowledge base after explicit confirmation."""
+        if not confirmed or not kb_id:
+            raise BackendError("Select a knowledge base and confirm that it should be deleted.")
+        if kb_id not in {item["knowledge_base_id"] for item in session.kbs}:
+            raise BackendError("This knowledge base is no longer available.")
+        self.client.delete_knowledge_base(kb_id)
+        if session.kb_filter == kb_id:
+            session.kb_filter = ""
+        self.refresh(session)
+
+    def rename_kb(self, session: Session, kb_id: str, name: str) -> None:
+        """Rename an existing knowledge base."""
+        name = name.strip()
+        if not name:
+            raise BackendError("Enter a name for the knowledge base.")
+        if len(name) > 120:
+            raise BackendError("Knowledge base names may contain up to 120 characters.")
+        self.client.update_knowledge_base(kb_id, name=name)
+        self.refresh(session)
+
+    def assign_document_to_kb(
+        self, session: Session, document_id: str, kb_id: str, assign: bool
+    ) -> None:
+        """Add or remove a library document from a knowledge base."""
+        if assign:
+            self.client.add_document_to_kb(kb_id, document_id)
+        else:
+            self.client.remove_document_from_kb(kb_id, document_id)
         self.refresh(session)

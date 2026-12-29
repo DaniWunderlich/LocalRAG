@@ -222,6 +222,21 @@ async def detach_document(conversation_id: UUID, document_id: UUID, services: Bu
     return Response(status_code=204)
 
 
+def _resolve_document_ids(conversation: Conversation, services: Services) -> set[UUID]:
+    """Combine private attachments with KB-filtered or full library documents."""
+    document_ids = set(conversation.document_ids)
+    if conversation.use_library:
+        if conversation.knowledge_base_ids:
+            kb_docs = services.document_ids_for_kbs(conversation.knowledge_base_ids)
+            if kb_docs is not None:
+                document_ids.update(kb_docs)
+        else:
+            document_ids.update(
+                meta.document_id for meta in services.registry.list() if meta.in_library
+            )
+    return document_ids
+
+
 @router.post("/{conversation_id}/messages")
 async def send_message(
     conversation_id: UUID,
@@ -242,11 +257,7 @@ async def send_message(
             return conversation
         if not conversation.model:
             raise AppError("Choose a local chat model first.", 422, "model_required")
-        document_ids = set(conversation.document_ids)
-        if conversation.use_library:
-            document_ids.update(
-                meta.document_id for meta in services.registry.list() if meta.in_library
-            )
+        document_ids = _resolve_document_ids(conversation, services)
         last_questions = [item.content for item in conversation.messages if item.role == "user"][
             -2:
         ]
@@ -258,7 +269,7 @@ async def send_message(
             services.qdrant,
             services.registry,
             services.settings,
-            document_ids=document_ids,
+            document_ids=document_ids if document_ids else set(),
         )
         history = [
             HistoryMessage(role=item.role, content=item.content)
@@ -348,11 +359,7 @@ async def stream_message(
                 )
                 return
 
-            document_ids = set(conversation.document_ids)
-            if conversation.use_library:
-                document_ids.update(
-                    meta.document_id for meta in services.registry.list() if meta.in_library
-                )
+            document_ids = _resolve_document_ids(conversation, services)
 
             last_questions = [
                 item.content for item in conversation.messages if item.role == "user"
@@ -367,7 +374,7 @@ async def stream_message(
                 services.qdrant,
                 services.registry,
                 services.settings,
-                document_ids=document_ids,
+                document_ids=document_ids if document_ids else set(),
             )
 
             history = [

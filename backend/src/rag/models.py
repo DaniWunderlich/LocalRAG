@@ -21,6 +21,45 @@ class DocumentMeta(BaseModel):
     status: Literal["processing", "indexed", "failed", "deleting"] = "processing"
     error: str | None = None
     in_library: bool = True
+    knowledge_base_ids: list[UUID] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+
+
+class KnowledgeBase(BaseModel):
+    """A named logical grouping of library documents."""
+
+    model_config = ConfigDict(frozen=True)
+    knowledge_base_id: UUID
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=500)
+    created_at: datetime
+    updated_at: datetime
+
+
+class KnowledgeBaseSummary(BaseModel):
+    """Lightweight KB navigation data with computed document count."""
+
+    knowledge_base_id: UUID
+    name: str
+    description: str = ""
+    document_count: int
+    updated_at: datetime
+
+
+class KnowledgeBaseCreate(BaseModel):
+    """Required and optional fields for creating a knowledge base."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=500)
+
+
+class KnowledgeBaseUpdate(BaseModel):
+    """Validated partial edits to a knowledge base."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=500)
 
 
 class PageContent(BaseModel):
@@ -103,6 +142,7 @@ class Conversation(BaseModel):
     top_k: int = Field(default=5, ge=1, le=20)
     temperature: float = Field(default=0.2, ge=0, le=1)
     use_library: bool = False
+    knowledge_base_ids: list[UUID] = Field(default_factory=list)
     document_ids: list[UUID] = Field(default_factory=list)
     messages: list[ConversationMessage] = Field(default_factory=list)
     status: Literal["active", "deleting"] = "active"
@@ -139,6 +179,7 @@ class ConversationUpdate(BaseModel):
     top_k: int | None = Field(default=None, ge=1, le=20)
     temperature: float | None = Field(default=None, ge=0, le=1)
     use_library: bool | None = None
+    knowledge_base_ids: list[UUID] | None = None
 
 
 class ConversationSend(BaseModel):
