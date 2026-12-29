@@ -9,6 +9,8 @@ services:
       BACKEND_URL: http://backend:8000
       BACKEND_TIMEOUT_SECONDS: "${BACKEND_TIMEOUT_SECONDS:-600}"
       INTERNAL_API_TOKEN: "${INTERNAL_API_TOKEN:-}"
+      AUTH_ENABLED: "${AUTH_ENABLED:-false}"
+      AUTH_COOKIE_SECURE: "${AUTH_COOKIE_SECURE:-true}"
       MAX_UPLOAD_BYTES: "${MAX_UPLOAD_BYTES:-20971520}"
       GRADIO_ANALYTICS_ENABLED: "False"
       HF_HUB_DISABLE_TELEMETRY: "1"
@@ -22,6 +24,8 @@ services:
       retries: 5
       start_period: 20s
     restart: unless-stopped
+    mem_limit: "${FRONTEND_MEMORY_LIMIT:-1g}"
+    cpus: "${FRONTEND_CPUS:-1.0}"
 
   backend:
     build:
@@ -31,7 +35,8 @@ services:
       OLLAMA_CHAT_MODEL: "${OLLAMA_CHAT_MODEL:-}"
       OLLAMA_EMBEDDING_MODEL: "${OLLAMA_EMBEDDING_MODEL:-embeddinggemma:300m}"
       OLLAMA_TIMEOUT_SECONDS: "${OLLAMA_TIMEOUT_SECONDS:-180}"
-      QDRANT_URL: http://qdrant:6333
+      QDRANT_URL: "${QDRANT_SERVICE_URL:-http://qdrant:6333}"
+      QDRANT_API_KEY: "${QDRANT_API_KEY:-}"
       QDRANT_COLLECTION: "${QDRANT_COLLECTION:-rag_documents}"
       RAG_CHUNK_SIZE: "${RAG_CHUNK_SIZE:-600}"
       RAG_CHUNK_OVERLAP: "${RAG_CHUNK_OVERLAP:-80}"
@@ -41,6 +46,11 @@ services:
       RAG_ANSWER_TOKENS: "${RAG_ANSWER_TOKENS:-1024}"
       MAX_UPLOAD_BYTES: "${MAX_UPLOAD_BYTES:-20971520}"
       DOCUMENT_STORAGE_PATH: /app/data/documents
+      AUTH_ENABLED: "${AUTH_ENABLED:-false}"
+      AUTH_ADMIN_USERNAME: "${AUTH_ADMIN_USERNAME:-admin}"
+      AUTH_ADMIN_PASSWORD: "${AUTH_ADMIN_PASSWORD:-}"
+      AUTH_SESSION_HOURS: "${AUTH_SESSION_HOURS:-12}"
+      ALLOW_LOCAL_MODE_WITH_USERS: "${ALLOW_LOCAL_MODE_WITH_USERS:-false}"
       KNOWLEDGE_SERVICE_ENABLED: "${KNOWLEDGE_SERVICE_ENABLED:-false}"
       INTERNAL_API_TOKEN: "${INTERNAL_API_TOKEN:-}"
       KNOWLEDGE_SERVICE_TOKEN: "${KNOWLEDGE_SERVICE_TOKEN:-}"
@@ -61,6 +71,8 @@ services:
       qdrant:
         condition: service_healthy
     restart: unless-stopped
+    mem_limit: "${BACKEND_MEMORY_LIMIT:-2g}"
+    cpus: "${BACKEND_CPUS:-2.0}"
 
   qdrant:
     image: qdrant/qdrant:v1.20.0
@@ -77,6 +89,8 @@ services:
       retries: 5
       start_period: 15s
     restart: unless-stopped
+    mem_limit: "${QDRANT_MEMORY_LIMIT:-2g}"
+    cpus: "${QDRANT_CPUS:-2.0}"
 
 # Local block storage is required for Qdrant; ordinary NFS storage is unsuitable.
 volumes:
