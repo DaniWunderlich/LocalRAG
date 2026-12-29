@@ -15,7 +15,7 @@ import uvicorn
 from playwright.sync_api import expect, sync_playwright
 from test_pages import BackendDouble, fake_backend
 
-from api_client import BackendClient
+from api_client import BackendClient, BackendError
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("LOCALRAG_UI_TESTS") != "1",
@@ -548,6 +548,94 @@ def test_prompt_applied_to_new_chat_preserves_draft_and_analysis_scope(
             page.get_by_role("tab", name="Chats", exact=True).click()
             expect(page.locator("#composer textarea")).to_have_value("Keep this unsent question")
         finally:
+            browser.close()
+
+
+@pytest.mark.parametrize("language", ["en", "de"])
+@pytest.mark.parametrize("failure", [False, True])
+def test_model_comparison_after_new_chat_shows_progress_and_result_or_error(
+    isolated_ui, language, failure
+):
+    url, backend = isolated_ui
+    backend.chats.clear()
+    backend.documents.clear()
+    started, finish = threading.Event(), threading.Event()
+    models = {
+        "models": ["gemma4:test", "ministral-3:test"],
+        "default_model": "gemma4:test",
+        "defaults": {"top_k": 5, "temperature": 0.2, "max_upload_bytes": 20971520},
+    }
+    result = {
+        "gemma4:test": {"answer": "First answer", "sources": []},
+        "ministral-3:test": {"answer": "Second answer", "sources": []},
+    }
+
+    def delayed(key, question, selected):
+        assert key is None and question == "Explain the release"
+        assert selected == models["models"]
+        started.set()
+        assert finish.wait(15)
+        if failure:
+            raise BackendError("The local model is unavailable. Retry.")
+        return result
+
+    with (
+        patch.object(BackendClient, "models", return_value=models),
+        patch.object(BackendClient, "compare_models", side_effect=delayed),
+        sync_playwright() as playwright,
+    ):
+        browser = playwright.chromium.launch()
+        page = browser.new_page(locale="en-GB")
+        try:
+            page.goto(url)
+            expect(page.locator('#active-chat-marker [data-ready="true"]')).to_be_attached()
+            page.locator("#language").get_by_label(
+                "Deutsch" if language == "de" else "English", exact=True
+            ).check()
+            page.locator("#composer textarea").fill("Keep this unsent draft")
+            page.get_by_role(
+                "tab",
+                name="Assistenten & Werkzeuge" if language == "de" else "Assistants & tools",
+                exact=True,
+            ).click()
+            expect(page.locator("#tools-notice textarea")).to_have_value(
+                "Werkzeuge bereit." if language == "de" else "Tools ready."
+            )
+            page.get_by_text(
+                "Lokale Modelle vergleichen" if language == "de" else "Compare local models",
+                exact=True,
+            ).click()
+            page.get_by_label(
+                "Frage für Modellvergleich" if language == "de" else "Comparison question",
+                exact=True,
+            ).fill("Explain the release")
+            button = page.get_by_role(
+                "button",
+                name="Modelle vergleichen" if language == "de" else "Compare models",
+                exact=True,
+            )
+            button.click()
+            output = page.get_by_label(
+                "Modellantworten und Quellen" if language == "de" else "Model answers and sources",
+                exact=True,
+            )
+            expect(output).to_have_value(
+                "Modelle werden verglichen…" if language == "de" else "Comparing models…"
+            )
+            assert started.wait(1)
+            expect(button).to_be_disabled()
+            finish.set()
+            expect(output).to_have_value(
+                "The local model is unavailable. Retry."
+                if failure
+                else json.dumps(result, indent=2, ensure_ascii=False)
+            )
+            expect(button).to_be_enabled()
+            assert backend.chats == {}
+            page.get_by_role("tab", name="Chats", exact=True).click()
+            expect(page.locator("#composer textarea")).to_have_value("Keep this unsent draft")
+        finally:
+            finish.set()
             browser.close()
 
 

@@ -189,16 +189,32 @@ async def branch_chat(
 async def compare_models(
     conversation_id: UUID, request: ModelCompare, services: Bundle
 ) -> dict[str, ChatResponse]:
-    conversation = require_active(conversation_id, services)
+    return await _compare_models(request, services, require_active(conversation_id, services))
+
+
+@router.post("/models/compare")
+async def compare_models_without_chat(
+    request: ModelCompare, services: Bundle
+) -> dict[str, ChatResponse]:
+    """Compare general answers without creating a chat or selecting library evidence."""
+    return await _compare_models(request, services)
+
+
+async def _compare_models(
+    request: ModelCompare, services: Services, conversation: Conversation | None = None
+) -> dict[str, ChatResponse]:
     models = [name.strip() for name in request.models]
     if any(not name or len(name) > 200 for name in models) or models[0] == models[1]:
         raise AppError("Choose two different local models.", 422, "models_required")
-    ids = _resolve_document_ids(conversation, services)
-    settings = chat_settings(conversation, services)
-    history = [HistoryMessage(role=m.role, content=m.content) for m in conversation.messages[-12:]]
+    ids = _resolve_document_ids(conversation, services) if conversation else set()
+    settings = chat_settings(conversation, services) if conversation else services.settings
+    history = [
+        HistoryMessage(role=m.role, content=m.content)
+        for m in (conversation.messages[-12:] if conversation else [])
+    ]
     sources = await retrieve_chunks(
         request.message,
-        conversation.top_k,
+        conversation.top_k if conversation else settings.rag_top_k,
         services.ollama,
         services.qdrant,
         services.registry,
@@ -212,13 +228,13 @@ async def compare_models(
                 request.message,
                 sources,
                 model,
-                conversation.temperature,
+                conversation.temperature if conversation else settings.rag_temperature,
                 services.ollama,
                 settings,
                 history=history,
                 allow_general=not ids,
-                system_prompt=conversation.system_prompt,
-                response_language=conversation.response_language,
+                system_prompt=conversation.system_prompt if conversation else "",
+                response_language=conversation.response_language if conversation else "",
             )
             for model in models
         )

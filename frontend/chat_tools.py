@@ -2,6 +2,7 @@
 
 import json
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -103,6 +104,9 @@ def build_chat_tools(
             else gr.File(label="Chat export", interactive=False, elem_id="chat-export")
         )
     with gr.Accordion("Compare local models", open=False):
+        gr.Markdown(
+            "Without a saved chat, compare general answers. With a chat selected, use its history, document scope and settings."
+        )
         comparison_question = gr.Textbox(label="Comparison question", max_length=8000)
         with gr.Row():
             first_model = gr.Dropdown(label="First model", choices=[], interactive=True)
@@ -164,6 +168,7 @@ def build_chat_tools(
         documents,
         analysis_model,
         download,
+        compare,
         comparison,
         analysis,
         delete_assistant_confirm,
@@ -473,14 +478,29 @@ def build_chat_tools(
 
         return guarded(session, action)
 
-    def compare_models(session: Session, question: str, first: str, second: str) -> dict[Any, Any]:
+    def compare_models(
+        session: Session, question: str, first: str, second: str
+    ) -> Iterator[dict[Any, Any]]:
+        chat_id = session.active_id
+        pending = session.key in session.pending
+        status = tr(session, "Comparing models…")
+        yield {comparison: status, notice: status, compare: gr.update(interactive=False)}
+
         def action() -> dict[Any, Any]:
-            result = controller.client.compare_models(
-                require_chat(session), question, [first or "", second or ""]
-            )
+            if pending:
+                raise BackendError("Finish or discard the pending submission first.")
+            if not question.strip():
+                raise BackendError("Enter a comparison question.")
+            if not first or not second or first == second:
+                raise BackendError("Choose two different local models.")
+            result = controller.client.compare_models(chat_id, question, [first, second])
             return {comparison: json.dumps(result, indent=2, ensure_ascii=False)}
 
-        return {comparison: "", **guarded(session, action)}
+        result = guarded(session, action)
+        if session.error:
+            result[comparison] = tr(session, session.error)
+        result[compare] = gr.update(interactive=True)
+        yield result
 
     def analyse_documents(
         session: Session, ids: list[str], task: str, format: str, text: str, mdl: str

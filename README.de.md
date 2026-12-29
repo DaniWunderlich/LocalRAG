@@ -33,6 +33,8 @@ Aktueller Release: **v0.8.0** – [Änderungsübersicht](CHANGELOG.md) (auf Engl
   einer Nachricht, bearbeite Benutzernachrichten oder generiere Antworten in einem
   neuen Zweig. Exportiere Chats mit ihren Quellen als Markdown oder JSON.
 - Vergleiche zwei installierte lokale Modelle, ohne den Chatverlauf zu verändern.
+  Das funktioniert auch direkt nach **Neuer Chat** mit allgemeinem Modellwissen.
+  Ein ausgewählter gespeicherter Chat liefert Verlauf, Dokumentauswahl und Einstellungen.
 - Gib ausgewählte Wissensdatenbanken optional über eine **token-geschützte REST-API
   und einen MCP-Server** für lokale Tools und Automatisierungen frei. Private Chats
   und Anhänge bleiben außerhalb dieser Schnittstelle. Siehe den
