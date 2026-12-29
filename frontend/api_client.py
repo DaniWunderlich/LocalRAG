@@ -231,3 +231,46 @@ class BackendClient:
             },
         )
         return result
+
+    # ── Knowledge Bases ──────────────────────────────────────────────────────
+
+    def knowledge_bases(self) -> list[dict[str, Any]]:
+        """List all knowledge bases with their document counts."""
+        result: list[dict[str, Any]] = self.request("GET", "/api/v1/knowledge-bases")
+        return result
+
+    def create_knowledge_base(self, name: str, description: str = "") -> dict[str, Any]:
+        """Create a new, empty knowledge base."""
+        result: dict[str, Any] = self.request(
+            "POST",
+            "/api/v1/knowledge-bases",
+            json={"name": name, "description": description},
+        )
+        return result
+
+    def update_knowledge_base(self, knowledge_base_id: str, **fields: Any) -> dict[str, Any]:
+        """Rename or update the description of a knowledge base."""
+        result: dict[str, Any] = self.request(
+            "PATCH",
+            f"/api/v1/knowledge-bases/{knowledge_base_id}",
+            json=fields,
+        )
+        return result
+
+    def delete_knowledge_base(self, knowledge_base_id: str) -> None:
+        """Delete a knowledge base; documents stay in the library."""
+        self.request("DELETE", f"/api/v1/knowledge-bases/{knowledge_base_id}")
+
+    def add_document_to_kb(self, knowledge_base_id: str, document_id: str) -> None:
+        """Add a library document to a knowledge base."""
+        self.request(
+            "POST",
+            f"/api/v1/knowledge-bases/{knowledge_base_id}/documents/{document_id}",
+        )
+
+    def remove_document_from_kb(self, knowledge_base_id: str, document_id: str) -> None:
+        """Remove a document from a knowledge base without deleting the document."""
+        self.request(
+            "DELETE",
+            f"/api/v1/knowledge-bases/{knowledge_base_id}/documents/{document_id}",
+        )

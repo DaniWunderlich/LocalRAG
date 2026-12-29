@@ -14,20 +14,22 @@ Chat with your documents, entirely on your own infrastructure. A Gradio interfac
 connects FastAPI, Qdrant and your existing Ollama installation. No cloud AI account
 is required.
 
-Current release: **v0.4.0** - [Changelog](CHANGELOG.md).
+Current release: **v0.5.0** - [Changelog](CHANGELOG.md).
 
 ## What you can do
 
 - Ask a local LLM general questions, or attach PDF, DOCX, TXT and Markdown files
   for document-based answers with inspectable source excerpts.
+- Organise library documents into **Knowledge Bases** – create, rename and delete them from
+  the Library tab. Each chat can search one or more specific knowledge bases.
 - Keep separate saved chats, rename them, group them in folders and delete them
   through the sidebar menu.
 - Use private chat attachments or deliberately include documents from the shared
   library. Files still used by other chats are retained when a chat is deleted.
 - Switch between German and English and Light, Dark or System appearance.
 - Send with **Enter**, add a line with **Shift+Enter**, and keep focus in the
-  composer when sending. A waiting indicator appears while the model works; failed questions
-  remain available for retry.
+  composer when sending. Answers stream token by token; click **Stop generating**
+  to cancel at any time. Failed questions remain available for retry.
 
 ## A look inside
 

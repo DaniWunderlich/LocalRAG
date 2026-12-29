@@ -3,17 +3,19 @@
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from uuid import UUID
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
 
 from fastapi import Request
 
 from rag.config import Settings
 from rag.errors import AppError
-from rag.models import Conversation
+from rag.models import Conversation, KnowledgeBase
 from rag.providers.ollama import OllamaClient
 from rag.providers.qdrant import QdrantProvider
 from rag.storage.conversations import ConversationStore
 from rag.storage.documents import DocumentRegistry
+from rag.storage.knowledge_bases import DEFAULT_KB_NAME, KnowledgeBaseStore
 
 logger = logging.getLogger(__name__)
 
@@ -33,13 +35,15 @@ class Services:
     ollama: OllamaClient
     qdrant: QdrantProvider
     chats: ConversationStore = field(init=False)
+    kb_store: KnowledgeBaseStore = field(init=False)
     _conv_locks: dict[UUID, asyncio.Lock] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
 
     def __post_init__(self) -> None:
-        """Keep chat transcripts on the same configured persistent volume."""
+        """Keep chat transcripts and KB records on the configured persistent volume."""
         self.chats = ConversationStore(self.registry.path)
+        self.kb_store = KnowledgeBaseStore(self.registry.path)
 
     def conversation_lock(self, conversation_id: UUID) -> asyncio.Lock:
         """Return the per-conversation lock, creating it on first access."""
@@ -50,6 +54,47 @@ class Services:
     def release_conversation_lock(self, conversation_id: UUID) -> None:
         """Discard a conversation's lock after the conversation is deleted."""
         self._conv_locks.pop(conversation_id, None)
+
+    def document_ids_for_kbs(self, kb_ids: list[UUID]) -> set[UUID] | None:
+        """Resolve KB IDs to indexed library document IDs, or None for all library docs."""
+        if not kb_ids:
+            return None
+        return {
+            meta.document_id
+            for meta in self.registry.list()
+            if meta.status == "indexed"
+            and meta.in_library
+            and bool(set(kb_ids) & set(meta.knowledge_base_ids))
+        }
+
+    def _ensure_default_kb(self) -> KnowledgeBase:
+        """Create the Default Library KB if it does not exist yet."""
+        kbs = self.kb_store.list()
+        if kbs:
+            return kbs[0]
+        now = datetime.now(UTC)
+        default_kb = KnowledgeBase(
+            knowledge_base_id=uuid4(),
+            name=DEFAULT_KB_NAME,
+            description="Automatically created from the existing document library.",
+            created_at=now,
+            updated_at=now,
+        )
+        self.kb_store.save(default_kb)
+        logger.info("default_kb_created", extra={"kb_id": str(default_kb.knowledge_base_id)})
+        return default_kb
+
+    def _migrate_library_documents(self, default_kb: KnowledgeBase) -> None:
+        """Assign existing library documents without a KB to the default KB."""
+        migrated = 0
+        for meta in self.registry.list():
+            if meta.in_library and not meta.knowledge_base_ids:
+                self.registry.save(
+                    meta.model_copy(update={"knowledge_base_ids": [default_kb.knowledge_base_id]})
+                )
+                migrated += 1
+        if migrated:
+            logger.info("kb_migration_completed", extra={"migrated_documents": migrated})
 
     async def remove_private_document(self, document_id: UUID, excluded_chat: UUID) -> None:
         """Remove unshared private originals; preserve any shared-library evidence."""
@@ -91,7 +136,7 @@ class Services:
                 self.chats.save(conversation.model_copy(update={"document_ids": existing_ids}))
 
     async def recover(self) -> None:
-        """Hide interrupted operations and attempt safe, repeatable cleanup."""
+        """Hide interrupted operations, attempt safe cleanup, and migrate KB data."""
         for meta in self.registry.list():
             if meta.status == "processing":
                 meta = meta.model_copy(
@@ -119,6 +164,8 @@ class Services:
                 except AppError, OSError:
                     logger.warning("chat_cleanup_pending")
         self.prune_missing_attachments()
+        default_kb = self._ensure_default_kb()
+        self._migrate_library_documents(default_kb)
 
 
 def get_services(request: Request) -> Services:

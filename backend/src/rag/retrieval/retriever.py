@@ -25,14 +25,25 @@ async def retrieve_chunks(
     settings: Settings,
     document_ids: set[UUID] | None = None,
 ) -> list[Source]:
-    """Embed a question and search only successfully indexed document IDs."""
+    """Embed a question and search only successfully indexed document IDs.
+
+    When document_ids is None, all indexed library documents are searched.
+    Pass an explicit set (possibly empty) to restrict to private attachments
+    or a KB-resolved subset; an empty set returns no results.
+    """
     started = perf_counter()
-    ids = [
-        meta.document_id
-        for meta in registry.list()
-        if meta.status == "indexed"
-        and (meta.document_id in document_ids if document_ids is not None else meta.in_library)
-    ]
+    if document_ids is not None:
+        ids = [
+            meta.document_id
+            for meta in registry.list()
+            if meta.status == "indexed" and meta.document_id in document_ids
+        ]
+    else:
+        ids = [
+            meta.document_id
+            for meta in registry.list()
+            if meta.status == "indexed" and meta.in_library
+        ]
     if not ids:
         return []
     info = await ollama.model_info(settings.ollama_embedding_model, "embedding")
