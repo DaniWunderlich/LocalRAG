@@ -7,9 +7,11 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
 from fastapi.responses import StreamingResponse
 
+from rag.api.profiles import validate_kbs
+from rag.config import Settings
 from rag.errors import AppError
 from rag.generation.generator import generate_answer, generate_answer_stream
 from rag.ingestion.indexer import index_document
@@ -51,9 +53,23 @@ def require_active(conversation_id: UUID, services: Services) -> Conversation:
 
 
 @router.get("")
-async def list_conversations(services: Bundle) -> list[ConversationSummary]:
+async def list_conversations(
+    services: Bundle, q: Annotated[str, Query(max_length=200)] = ""
+) -> list[ConversationSummary]:
     """Return independently selectable conversations in recent-activity order."""
-    return services.chats.summaries()
+    summaries = services.chats.summaries()
+    if not q.strip():
+        return summaries
+    query = q.strip().casefold()
+    matching = {
+        item.conversation_id
+        for item in services.chats.all(strict=False)
+        if query
+        in (
+            item.title + "\n" + item.folder + "\n" + "\n".join(m.content for m in item.messages)
+        ).casefold()
+    }
+    return [item for item in summaries if item.conversation_id in matching]
 
 
 @router.post("", status_code=201)
@@ -125,9 +141,15 @@ async def update_conversation(
     """Rename a thread or change only its explicitly supplied preferences."""
     async with services.conversation_lock(conversation_id):
         conversation = require_active(conversation_id, services)
+        if request.knowledge_base_ids is not None:
+            validate_kbs(request.knowledge_base_ids, services)
         updated = conversation.model_copy(
             update={
-                **request.model_dump(exclude_none=True),
+                **{
+                    name: getattr(request, name)
+                    for name in request.model_fields_set
+                    if getattr(request, name) is not None
+                },
                 "updated_at": datetime.now(UTC),
                 "automatic_title": False
                 if request.title is not None
@@ -237,6 +259,16 @@ def _resolve_document_ids(conversation: Conversation, services: Services) -> set
     return document_ids
 
 
+def chat_settings(conversation: Conversation, services: Services) -> Settings:
+    """Resolve explicit chat overrides without mutating shared process settings."""
+    return services.settings.model_copy(
+        update={
+            **conversation.retrieval.model_dump(exclude_none=True),
+            "ollama_chat_model": conversation.model or services.settings.ollama_chat_model,
+        }
+    )
+
+
 @router.post("/{conversation_id}/messages")
 async def send_message(
     conversation_id: UUID,
@@ -258,6 +290,7 @@ async def send_message(
         if not conversation.model:
             raise AppError("Choose a local chat model first.", 422, "model_required")
         document_ids = _resolve_document_ids(conversation, services)
+        settings = chat_settings(conversation, services)
         history = [
             HistoryMessage(role=item.role, content=item.content)
             for item in conversation.messages[-12:]
@@ -272,7 +305,7 @@ async def send_message(
             services.ollama,
             services.qdrant,
             services.registry,
-            services.settings,
+            settings,
             document_ids=document_ids if document_ids else set(),
             history=history,
         )
@@ -282,9 +315,11 @@ async def send_message(
             conversation.model,
             conversation.temperature,
             services.ollama,
-            services.settings,
+            settings,
             history=history,
             allow_general=not document_ids,
+            system_prompt=conversation.system_prompt,
+            response_language=conversation.response_language,
         )
         now = datetime.now(UTC)
         turns = [
@@ -361,6 +396,8 @@ async def stream_message(
                 return
 
             document_ids = _resolve_document_ids(conversation, services)
+            settings = chat_settings(conversation, services)
+            starting_revision = conversation.revision
 
             history = [
                 HistoryMessage(role=item.role, content=item.content)
@@ -378,7 +415,7 @@ async def stream_message(
                 services.ollama,
                 services.qdrant,
                 services.registry,
-                services.settings,
+                settings,
                 document_ids=document_ids if document_ids else set(),
                 history=history,
             )
@@ -390,9 +427,11 @@ async def stream_message(
                 conversation.model,
                 conversation.temperature,
                 services.ollama,
-                services.settings,
+                settings,
                 history=history,
                 allow_general=not document_ids,
+                system_prompt=conversation.system_prompt,
+                response_language=conversation.response_language,
             )
 
             full_answer = ""
@@ -422,11 +461,25 @@ async def stream_message(
                 # Re-read conversation to apply idempotency check under the lock.
                 conversation = require_active(conversation_id, services)
                 if any(m.message_id == request.request_id for m in conversation.messages):
+                    previous = next(
+                        m for m in conversation.messages if m.message_id == request.request_id
+                    )
+                    if previous.role != "user" or previous.content != request.message:
+                        raise AppError(
+                            "This request ID belongs to another message.", 409, "request_conflict"
+                        )
                     yield _sse(
                         {"type": "done", "conversation": conversation.model_dump(mode="json")}
                     )
                     saved = True
                     return
+
+                if conversation.revision != starting_revision:
+                    raise AppError(
+                        "The chat changed during generation. Retry using the current chat.",
+                        409,
+                        "chat_changed",
+                    )
 
                 now = datetime.now(UTC)
                 turns = [

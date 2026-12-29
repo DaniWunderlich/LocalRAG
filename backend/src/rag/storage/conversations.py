@@ -81,6 +81,8 @@ class ConversationStore:
 
     def save(self, conversation: Conversation) -> None:
         """Commit both sides of a successful exchange in one atomic replacement."""
+        previous = self.get(conversation.conversation_id)
+        conversation.revision = previous.revision + 1 if previous else 0
         atomic_write(
             self.path / f"{conversation.conversation_id}.json",
             conversation.model_dump_json(indent=2).encode("utf-8"),

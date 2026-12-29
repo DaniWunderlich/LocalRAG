@@ -11,12 +11,13 @@ from fastapi import Request
 from rag.config import Settings
 from rag.errors import AppError
 from rag.ingestion.queue import IndexQueue
-from rag.models import Conversation, KnowledgeBase
+from rag.models import Assistant, Conversation, KnowledgeBase, PromptTemplate
 from rag.providers.ollama import OllamaClient
 from rag.providers.qdrant import QdrantProvider
 from rag.storage.conversations import ConversationStore
 from rag.storage.documents import DocumentRegistry
 from rag.storage.knowledge_bases import DEFAULT_KB_NAME, KnowledgeBaseStore
+from rag.storage.profiles import ProfileStore
 from rag.storage.sources import DocumentSourceStore, SyncHistoryStore, SyncRecordStore
 from rag.sync.scheduler import SyncScheduler
 
@@ -39,6 +40,8 @@ class Services:
     qdrant: QdrantProvider
     queue: IndexQueue = field(default_factory=IndexQueue)
     chats: ConversationStore = field(init=False)
+    assistants: ProfileStore[Assistant] = field(init=False)
+    prompts: ProfileStore[PromptTemplate] = field(init=False)
     kb_store: KnowledgeBaseStore = field(init=False)
     source_store: DocumentSourceStore = field(init=False)
     sync_records: SyncRecordStore = field(init=False)
@@ -51,6 +54,8 @@ class Services:
     def __post_init__(self) -> None:
         """Keep chat transcripts, KB and source records on the configured volume."""
         self.chats = ConversationStore(self.registry.path)
+        self.assistants = ProfileStore(self.registry.path / "assistants", Assistant)
+        self.prompts = ProfileStore(self.registry.path / "prompts", PromptTemplate)
         self.kb_store = KnowledgeBaseStore(self.registry.path)
         self.source_store = DocumentSourceStore(self.registry.path)
         self.sync_records = SyncRecordStore(self.registry.path)
