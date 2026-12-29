@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from rag.api import chat, conversations, documents, health, knowledge_bases, search
 from rag.config import Settings
 from rag.errors import AppError
+from rag.ingestion.queue import AsyncIndexQueue
 from rag.providers.ollama import OllamaClient
 from rag.providers.qdrant import QdrantProvider
 from rag.services import Services
@@ -58,6 +59,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
                 DocumentRegistry(config.document_storage_path),
                 OllamaClient(str(config.ollama_base_url), config.ollama_timeout_seconds),
                 QdrantProvider(str(config.qdrant_url), config.qdrant_collection),
+                queue=AsyncIndexQueue(),
             )
         else:
             bundle = services
@@ -69,13 +71,15 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         app.state.services = bundle
         try:
             await bundle.recover()
+            await bundle.start_queue_workers()
             yield
         finally:
+            await bundle.stop_queue_workers()
             await bundle.ollama.close()
             await bundle.qdrant.close()
             logger.removeHandler(handler)
 
-    app = FastAPI(title="Local RAG", version="0.5.0", lifespan=lifespan)
+    app = FastAPI(title="Local RAG", version="0.6.0", lifespan=lifespan)
     for router in (
         documents.router,
         search.router,

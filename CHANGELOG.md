@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+## v0.6.0 — 2026-12-29
+
+### Added
+
+- **New document formats**: HTML (`.html`/`.htm`), CSV (`.csv`), XLSX (`.xlsx`), PPTX (`.pptx`) are now indexed alongside existing PDF, DOCX, TXT and Markdown.
+- **Pluggable parser interface**: `DocumentParser` protocol with `DefaultParser` as the built-in implementation. Docling can be wired in as an alternative provider via `PARSER_PROVIDER=docling` once the service is available.
+- **Background indexing queue**: Document uploads return immediately with `queued` status and are processed by configurable background workers (`MAX_INDEXING_WORKERS`, default 2). The application stays responsive during indexing.
+- **Document status lifecycle**: `queued → processing → indexed / failed / cancelled`. Interrupted jobs (`processing` on restart) are marked `failed`; `queued` jobs are re-enqueued on restart.
+- **Retry endpoint**: `POST /api/v1/documents/{id}/retry` re-queues a `failed` or `cancelled` document.
+- **Cancel endpoint**: `DELETE /api/v1/documents/{id}/jobs` cancels a queued job.
+- **Document text preview**: `GET /api/v1/documents/{id}/text` returns extracted page content; accessible from the document detail panel in the Library tab.
+- **Chunk preview**: `GET /api/v1/documents/{id}/chunks` returns all indexed vector chunks from Qdrant.
+- **Improved OCR detection**: Image-only PDF pages are detected and reported clearly with guidance to enable Docling for OCR support.
+- 14 new backend tests for formats, queue lifecycle, cancel, retry and preview endpoints.
+- Preview accordion with _Show document preview_ button added to the Library tab.
+- Retry and cancel buttons added to the library document panel.
+
+### Configuration
+
+New `.env` variables (all optional with safe defaults):
+
+| Variable | Default | Description |
+|---|---|---|
+| `MAX_INDEXING_WORKERS` | `2` | Concurrent background indexing workers |
+| `PARSER_PROVIDER` | `default` | Parser provider: `default` or `docling` |
+
+### Upgrade
+
+```powershell
+docker compose up -d --build --no-deps --wait backend frontend
+```
+
+Existing documents with `processing` status are marked `failed` and can be retried. No reindexing required for already-indexed documents.
 ## v0.5.0 — 2026-12-28
 
 ### Added
