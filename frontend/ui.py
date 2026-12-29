@@ -158,6 +158,8 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                     )
                     detach_confirm = gr.Checkbox(label="Remove this attachment from the chat")
                     detach = gr.Button("Remove attachment", size="sm")
+                    retry_attachment = gr.Button("Retry attachment indexing", size="sm")
+                    cancel_attachment = gr.Button("Cancel attachment indexing", size="sm")
                 chat = gr.Chatbot(
                     label="Conversation",
                     show_label=False,
@@ -246,6 +248,47 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                 )
                 upload = gr.Button("Add to library", variant="primary")
                 library_hint = gr.Markdown(elem_id="library-upload-hint")
+                library_statistics = gr.Markdown(elem_id="library-statistics")
+                with gr.Accordion("Metadata filters", open=False):
+                    with gr.Row():
+                        filter_type = gr.Dropdown(
+                            label="File type",
+                            choices=[("All types", "")],
+                            value="",
+                            interactive=True,
+                        )
+                        filter_status = gr.Dropdown(
+                            label="Indexing status",
+                            choices=[
+                                ("All statuses", ""),
+                                *[
+                                    (value, value)
+                                    for value in (
+                                        "queued",
+                                        "processing",
+                                        "indexed",
+                                        "failed",
+                                        "cancelled",
+                                    )
+                                ],
+                            ],
+                            value="",
+                            interactive=True,
+                        )
+                        filter_tag = gr.Textbox(label="Tag")
+                        filter_source = gr.Dropdown(
+                            label="Document source",
+                            choices=[("All sources", "")],
+                            value="",
+                            interactive=True,
+                        )
+                    with gr.Row():
+                        filter_since = gr.Textbox(label="Imported since (YYYY-MM-DD)")
+                        filter_until = gr.Textbox(label="Imported until (YYYY-MM-DD)")
+                        filter_min = gr.Number(label="Minimum size (KiB)", value=0, minimum=0)
+                        filter_max = gr.Number(label="Maximum size (KiB)", value=None, minimum=0)
+                    apply_filters = gr.Button("Apply filters", elem_id="apply-document-filters")
+                    reset_filters = gr.Button("Reset filters")
                 with gr.Accordion("Knowledge bases", open=True, elem_id="kb-panel"):
                     kb_filter = gr.Dropdown(
                         label="Filter by knowledge base",
@@ -277,6 +320,10 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                         label="Delete this knowledge base (documents stay in library)"
                     )
                     kb_delete = gr.Button("Delete knowledge base", size="sm", variant="stop")
+                    kb_description = gr.Textbox(
+                        label="Knowledge base description", lines=2, max_length=500
+                    )
+                    kb_save = gr.Button("Save knowledge base", size="sm")
                 find_document = gr.Textbox(
                     label="Find a document", placeholder="Find a document", show_label=False
                 )
@@ -288,6 +335,30 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                     elem_id="document-table",
                 )
                 document_selection = gr.Textbox(label="Selected document", interactive=False)
+                with gr.Accordion(
+                    "Document metadata", open=False, elem_id="document-metadata-panel"
+                ):
+                    document_metadata = gr.Dataframe(
+                        headers=["Property", "Value"],
+                        datatype=["str", "str"],
+                        type="array",
+                        interactive=False,
+                        elem_id="document-metadata",
+                    )
+                    document_tags = gr.Textbox(
+                        label="Tags (one per line)", lines=3, elem_id="document-tags"
+                    )
+                    document_kbs = gr.Dropdown(
+                        label="Manual knowledge base assignments",
+                        choices=[],
+                        multiselect=True,
+                        interactive=True,
+                        elem_id="document-kb-assignments",
+                    )
+                    save_document_metadata = gr.Button(
+                        "Save document metadata", elem_id="save-document-metadata"
+                    )
+                    original_link = gr.Markdown(elem_id="document-original")
                 with gr.Row():
                     retry_document_confirm = gr.Checkbox(label="Retry indexing")
                     retry_document_btn = gr.Button("Retry indexing", size="sm")
@@ -299,6 +370,7 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                 delete_document = gr.Button("Delete document", size="sm")
                 with gr.Accordion("Document preview", open=False, elem_id="doc-preview-panel"):
                     preview_btn = gr.Button("Show document preview", size="sm")
+                    chunks_btn = gr.Button("Show indexed chunks", size="sm")
                     preview_text = gr.Textbox(
                         label="Extracted text",
                         lines=12,
@@ -346,13 +418,64 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                     delete_source_confirm = gr.Checkbox(label="Delete this source")
                     delete_source_btn = gr.Button("Delete source", size="sm", variant="stop")
                 sync_result = gr.Markdown(elem_id="sync-result")
-                gr.Markdown("### Add source")
+                gr.Markdown("### Source settings")
+                gr.Markdown(
+                    "Select a source to edit its settings, or enter details and choose Add source. Changes apply on the next sync."
+                )
                 with gr.Row():
                     source_new_name = gr.Textbox(label="Name", placeholder="My docs", scale=2)
                     source_new_path = gr.Textbox(
                         label="Directory path", placeholder="/home/user/docs", scale=4
                     )
                     source_add_btn = gr.Button("Add source", size="sm", variant="primary", scale=1)
+                source_kbs = gr.Dropdown(
+                    label="Source knowledge bases",
+                    choices=[],
+                    multiselect=True,
+                    interactive=True,
+                    elem_id="source-kbs",
+                )
+                with gr.Row():
+                    source_enabled = gr.Checkbox(label="Source enabled", value=True)
+                    source_auto = gr.Checkbox(label="Automatic synchronization", value=False)
+                    source_interval = gr.Number(
+                        label="Sync interval (minutes)",
+                        value=60,
+                        minimum=1,
+                        maximum=10080,
+                        precision=0,
+                    )
+                    source_deleted = gr.Dropdown(
+                        label="When a source file is deleted",
+                        choices=[
+                            ("Remove unreferenced documents", "remove"),
+                            ("Keep documents", "keep"),
+                        ],
+                        value="remove",
+                        interactive=True,
+                    )
+                with gr.Row():
+                    source_include = gr.Textbox(
+                        label="Include patterns (one per line)", value="*", lines=3
+                    )
+                    source_exclude = gr.Textbox(label="Exclude patterns (one per line)", lines=3)
+                source_save = gr.Button("Save source settings", elem_id="save-source-settings")
+                source_history_refresh = gr.Button("Refresh synchronization history")
+                source_history = gr.Dataframe(
+                    headers=[
+                        "Finished",
+                        "Status",
+                        "Added",
+                        "Changed",
+                        "Deleted",
+                        "Failed",
+                        "Error",
+                    ],
+                    datatype=["str", "str", "number", "number", "number", "number", "str"],
+                    type="array",
+                    interactive=False,
+                    elem_id="source-history",
+                )
         with gr.Column(visible=False, elem_id="chat-settings") as settings_panel:
             gr.Markdown("## Chat model and settings", elem_id="chat-settings-title")
             chat_model = gr.Dropdown(label="Chat model", choices=[], interactive=True)
@@ -511,9 +634,10 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                     "",
                 ),
                 library_hint: tr(
-                    "Up to {limit} per file. PDF, DOCX, UTF-8 text and Markdown; no OCR."
+                    "Up to {limit} per file. PDF, Office, text, HTML, CSV and images. Local OCR is bundled in the backend image."
                 ).format(limit=upload_size_label(session.max_upload_bytes)),
                 pending_panel: gr.update(visible=pending),
+                stop_generating: gr.update(visible=pending),
                 chat_model: gr.update(choices=names, value=model or None),
                 chat_name: gr.update(
                     value=conversation.get("title", ""), visible=bool(conversation)
@@ -527,6 +651,124 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                 delete_confirm: False,
             }
             # KB components
+            selected = next(
+                (
+                    item
+                    for item in session.documents
+                    if item["document_id"] == session.selected_document
+                ),
+                None,
+            )
+            writable = not server_mode() or (
+                selected and selected.get("owner_id") == session.auth_user_id
+            )
+            manual_kbs = [
+                (kb["name"], kb["knowledge_base_id"])
+                for kb in session.kbs
+                if kb.get("can_edit", True)
+            ]
+            visible = controller.visible_documents(session)
+            dynamic[library_statistics] = (
+                f"{len(visible)} / {len(session.documents)} {tr('Documents')} · {sum(item['size_bytes'] for item in visible) / 1048576:.2f} MiB · {sum(item['chunk_count'] for item in visible)} {tr('Chunks')}"
+            )
+            dynamic[filter_type] = gr.update(
+                choices=[
+                    ("All types", ""),
+                    *[
+                        (value, value)
+                        for value in sorted(
+                            {item.get("content_type", "unknown") for item in session.documents}
+                        )
+                    ],
+                ]
+            )
+            dynamic[filter_source] = gr.update(
+                choices=[
+                    ("All sources", ""),
+                    *[(item["name"], item["source_id"]) for item in session.sources],
+                ]
+            )
+            dynamic[document_tags] = gr.update(
+                value="\n".join(selected.get("tags", [])) if selected else "",
+                interactive=bool(writable and selected),
+            )
+            dynamic[document_kbs] = gr.update(
+                choices=manual_kbs,
+                value=[
+                    key
+                    for key in (
+                        (
+                            selected.get("manual_knowledge_base_ids")
+                            if selected.get("manual_knowledge_base_ids") is not None
+                            else selected.get("knowledge_base_ids", [])
+                        )
+                        if selected
+                        else []
+                    )
+                    if key in {key for _, key in manual_kbs}
+                ],
+                interactive=bool(writable and selected),
+            )
+            dynamic[save_document_metadata] = gr.update(interactive=bool(writable and selected))
+            fields = [
+                ("Filename", "filename"),
+                ("File type", "content_type"),
+                ("Size (bytes)", "size_bytes"),
+                ("Created", "created_at"),
+                ("Modified", "modified_at"),
+                ("Imported", "uploaded_at"),
+                ("Indexed", "indexed_at"),
+                ("Content hash", "sha256"),
+                ("Embedding model", "embedding_model"),
+                ("Parser", "parser_provider"),
+                ("Version", "version"),
+                ("Progress", "progress"),
+                ("Stage", "stage"),
+            ]
+            dynamic[document_metadata] = (
+                [
+                    [tr(label), str(selected.get(key) if selected.get(key) is not None else "—")]
+                    for label, key in fields
+                ]
+                if selected
+                else []
+            )
+            dynamic[original_link] = (
+                f"[{tr('Open original')}]({'/account/document/' if server_mode() else '/document/'}{selected['document_id']})"
+                if selected
+                else ""
+            )
+            if selected:
+                names = {source["source_id"]: source["name"] for source in session.sources}
+                kb_names = {kb["knowledge_base_id"]: kb["name"] for kb in session.kbs}
+                dynamic[document_metadata].extend(
+                    [
+                        [tr("Tags"), ", ".join(selected.get("tags", [])) or "—"],
+                        [
+                            tr("Knowledge bases"),
+                            ", ".join(
+                                kb_names.get(key, "—")
+                                for key in selected.get("knowledge_base_ids", [])
+                            ),
+                        ],
+                        [
+                            tr("Document source"),
+                            ", ".join(
+                                names.get(key, tr("Shared source"))
+                                for key in selected.get("source_ids", [])
+                            )
+                            or tr("Upload or legacy import"),
+                        ],
+                    ]
+                )
+            dynamic[source_kbs] = gr.update(choices=manual_kbs)
+            dynamic[source_save] = gr.update(
+                interactive=bool(session.selected_source),
+                variant="primary" if session.selected_source else "secondary",
+            )
+            dynamic[source_add_btn] = gr.update(
+                variant="secondary" if session.selected_source else "primary"
+            )
             kb_choices = [(kb["name"], kb["knowledge_base_id"]) for kb in session.kbs]
             filter_choices = [("All knowledge bases", "")] + kb_choices
             conv_kb_ids: list[str] = (
@@ -686,6 +928,7 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
         def working(session: Session, status: str = "") -> dict[Any, Any]:
             status_map = {
                 "uploading": translate("Uploading…", session.language),
+                "indexing": translate("Indexing attachments…", session.language),
                 "retrieving": translate("Retrieving context…", session.language),
                 "generating": translate("Generating…", session.language),
             }
@@ -718,10 +961,20 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
             if has_content:
                 yield working(session)
             session.error = ""
+            target = session.active_id
             try:
                 for update_type, data in controller.submit_stream(session, payload):
+                    if target is None:
+                        target = session.active_id
+                    if target != session.active_id:
+                        continue
                     if update_type == "status":
-                        yield {**working(session, str(data)), state: session}
+                        yield {
+                            **working(session, str(data)),
+                            state: session,
+                            attachment_panel: gr.update(visible=bool(session.attachments)),
+                            attachment_table: document_rows(session.attachments, session.language),
+                        }
                     elif update_type == "token":
                         partial = str(data)
                         yield {
@@ -733,10 +986,11 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                     elif update_type == "done":
                         break
             except BackendError as failure:
-                session.error = str(failure)
+                if target == session.active_id:
+                    session.error = str(failure)
             except OSError:
                 session.error = "The temporary upload is unavailable. Attach the file again."
-            yield {**render(session, True), stop_generating: gr.update(visible=False)}
+            yield render(session, target == session.active_id)
 
         def retry_submission(
             session: Session, payload: dict[str, Any] | None
@@ -833,6 +1087,8 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                 return {
                     state: session,
                     kb_selection: selected["name"],
+                    kb_new_name: selected["name"],
+                    kb_description: selected.get("description", ""),
                     kb_delete_confirm: False,
                 }
             return {state: session}
@@ -849,16 +1105,77 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                 lambda: controller.delete_kb(session, session.selected_kb_id or "", confirmed),
             )
 
+        def save_kb(session: Session, name: str, description: str):
+            def action():
+                if session.selected_kb_id not in {kb["knowledge_base_id"] for kb in session.kbs}:
+                    raise BackendError("Select a knowledge base first.")
+                controller.client.update_knowledge_base(
+                    session.selected_kb_id, name=name.strip(), description=description.strip()
+                )
+                controller.refresh(session)
+
+            return perform(session, None, action)
+
+        def save_metadata(session: Session, tags: str, kb_ids: list[str]):
+            def action():
+                if not session.selected_document:
+                    raise BackendError("Select a document first.")
+                controller.client.update_document(
+                    session.selected_document,
+                    tags=[line.strip() for line in tags.splitlines() if line.strip()],
+                    knowledge_base_ids=kb_ids or [],
+                )
+                controller.refresh(session)
+
+            return perform(session, None, action)
+
+        def metadata_filters(session, kind, status, tag, source, since, until, minimum, maximum):
+            def action():
+                from datetime import date
+
+                for value in (since, until):
+                    if value:
+                        try:
+                            date.fromisoformat(value)
+                        except ValueError:
+                            raise BackendError("Use dates in YYYY-MM-DD format.") from None
+                if since and until and since > until:
+                    raise BackendError("The start date must not follow the end date.")
+                session.metadata_filters = dict(
+                    content_type=kind,
+                    status=status,
+                    tag=tag.strip(),
+                    source_id=source,
+                    since=since,
+                    until=until,
+                    min_bytes=int((minimum or 0) * 1024),
+                    max_bytes=int(maximum * 1024) if maximum is not None else None,
+                )
+                session.selected_document = None
+
+            return perform(session, None, action)
+
+        def clear_metadata_filters(session):
+            session.metadata_filters = {}
+            session.selected_document = None
+            return {
+                **render(session),
+                filter_type: "",
+                filter_status: "",
+                filter_tag: "",
+                filter_source: "",
+                filter_since: "",
+                filter_until: "",
+                filter_min: 0,
+                filter_max: None,
+            }
+
         def select_document(session: Session, event: gr.SelectData) -> dict[Any, Any]:
             index = event.index[0] if isinstance(event.index, (list, tuple)) else event.index
             rows = controller.visible_documents(session)
             if isinstance(index, int) and 0 <= index < len(rows):
                 session.selected_document = rows[index]["document_id"]
-                return {
-                    state: session,
-                    document_selection: rows[index]["filename"],
-                    delete_document_confirm: False,
-                }
+                return render(session)
             return {state: session}
 
         def select_attachment(session: Session, event: gr.SelectData) -> dict[Any, Any]:
@@ -993,6 +1310,33 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
             retry_document_confirm,
             cancel_document_confirm,
             preview_text,
+            library_statistics,
+            filter_type,
+            filter_status,
+            filter_tag,
+            filter_source,
+            filter_since,
+            filter_until,
+            filter_min,
+            filter_max,
+            document_metadata,
+            document_tags,
+            document_kbs,
+            original_link,
+            save_document_metadata,
+            kb_description,
+            source_kbs,
+            source_enabled,
+            source_auto,
+            source_interval,
+            source_deleted,
+            source_include,
+            source_exclude,
+            source_history,
+            source_save,
+            source_add_btn,
+            source_new_name,
+            source_new_path,
             source_table,
             source_selection,
             sync_result,
@@ -1006,6 +1350,7 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
             "concurrency_limit": 1,
             "show_progress": "minimal",
         }
+        generation_options = {**options, "concurrency_id": "generation", "concurrency_limit": 4}
         refresh_tools(tools_tab)
         for event in tool_events:
             event.then(lambda session: render(session, True), inputs=state, **options)
@@ -1126,7 +1471,7 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
             api_visibility="private",
         )
         submit_event = composer.submit(
-            submit, inputs=[state, composer], trigger_mode="once", **options
+            submit, inputs=[state, composer], trigger_mode="once", **generation_options
         )
         stop_generating.click(None, cancels=[submit_event], api_visibility="private")
         settings.click(open_settings, inputs=[state, composer], **options)
@@ -1152,7 +1497,7 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
         retry.click(
             retry_submission,
             inputs=[state, composer],
-            **options,
+            **generation_options,
         )
         discard.click(
             lambda session, payload: perform(
@@ -1173,6 +1518,26 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
         kb_filter.input(filter_by_kb, inputs=[state, kb_filter], **options)
         kb_table.select(select_kb, inputs=[state], **options)
         kb_create.click(create_kb, inputs=[state, kb_new_name], **options)
+        kb_save.click(save_kb, inputs=[state, kb_new_name, kb_description], **options)
+        save_document_metadata.click(
+            save_metadata, inputs=[state, document_tags, document_kbs], **options
+        )
+        apply_filters.click(
+            metadata_filters,
+            inputs=[
+                state,
+                filter_type,
+                filter_status,
+                filter_tag,
+                filter_source,
+                filter_since,
+                filter_until,
+                filter_min,
+                filter_max,
+            ],
+            **options,
+        )
+        reset_filters.click(clear_metadata_filters, inputs=state, **options)
         kb_delete.click(remove_kb, inputs=[state, kb_delete_confirm], **options)
         document_table.select(select_document, inputs=[state], **options)
         attachment_table.select(select_attachment, inputs=[state], **options)
@@ -1210,6 +1575,46 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
 
         retry_document_btn.click(retry_doc, inputs=[state, retry_document_confirm], **options)
         cancel_document_btn.click(cancel_doc, inputs=[state, cancel_document_confirm], **options)
+
+        def attachment_job(session, retry):
+            def action():
+                if session.selected_attachment not in {
+                    item["document_id"] for item in session.attachments
+                }:
+                    raise BackendError("Select a chat attachment first.")
+                if retry:
+                    controller.client.retry_document(session.selected_attachment)
+                else:
+                    controller.client.cancel_indexing(session.selected_attachment)
+                controller.refresh(session)
+
+            return perform(session, None, action)
+
+        retry_attachment.click(
+            lambda session: attachment_job(session, True), inputs=state, **options
+        )
+        cancel_attachment.click(
+            lambda session: attachment_job(session, False), inputs=state, **options
+        )
+
+        def show_chunks(session):
+            try:
+                if not session.selected_document:
+                    raise BackendError("Select a document first.")
+                chunks = controller.client.document_chunks(session.selected_document)
+                return {
+                    state: session,
+                    preview_text: "\n\n".join(
+                        f"{translate('Chunk', session.language)} {item['chunk_index'] + 1} · {translate('page', session.language)} {item.get('page') or '—'}\n{item['text']}"
+                        for item in chunks
+                    ),
+                }
+            except BackendError as exc:
+                return {state: session, preview_text: str(exc)}
+
+        chunks_btn.click(
+            show_chunks, inputs=state, outputs=[state, preview_text], api_visibility="private"
+        )
         preview_btn.click(
             show_preview,
             inputs=state,
@@ -1241,14 +1646,93 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                     source_selection: src["name"],
                     sync_result: "",
                     delete_source_confirm: False,
+                    source_new_name: src["name"],
+                    source_new_path: src["path"],
+                    source_kbs: src.get("knowledge_base_ids", []),
+                    source_enabled: src.get("enabled", True),
+                    source_auto: src.get("auto_sync", False),
+                    source_interval: src.get("sync_interval_minutes", 60),
+                    source_deleted: src.get("on_delete", "remove"),
+                    source_include: "\n".join(src.get("include_patterns", ["*"])),
+                    source_exclude: "\n".join(src.get("exclude_patterns", [])),
+                    source_history: history_rows(session, src["source_id"]),
                 }
             return {state: session}
 
-        def add_source(session: Session, name: str, path: str) -> dict[Any, Any]:
-            result = perform(session, None, lambda: controller.add_source(session, name, path, []))
-            result[source_new_name] = ""
-            result[source_new_path] = ""
-            return result
+        def history_rows(session, source_id):
+            try:
+                return [
+                    [
+                        item.get("finished_at", "")[:19],
+                        translate(item["status"], session.language),
+                        item.get("added", 0),
+                        item.get("changed", 0),
+                        item.get("deleted", 0),
+                        item.get("failed", 0),
+                        item.get("error") or "",
+                    ]
+                    for item in controller.client.source_history(source_id)
+                ]
+            except BackendError as failure:
+                session.error = str(failure)
+                return []
+
+        def source_action(create):
+            def action(
+                session, name, path, kb_ids, enabled, auto_sync, minutes, include, exclude, deleted
+            ):
+                def save():
+                    if minutes is None or not 1 <= minutes <= 10080:
+                        raise BackendError("Enter a sync interval between 1 and 10080 minutes.")
+                    fields = dict(
+                        name=name.strip(),
+                        path=path.strip(),
+                        knowledge_base_ids=kb_ids or [],
+                        enabled=enabled,
+                        auto_sync=auto_sync,
+                        sync_interval_minutes=int(minutes),
+                        include_patterns=[
+                            line.strip() for line in include.splitlines() if line.strip()
+                        ],
+                        exclude_patterns=[
+                            line.strip() for line in exclude.splitlines() if line.strip()
+                        ],
+                        on_delete=deleted,
+                    )
+                    if create:
+                        result = controller.client.create_source(**fields)
+                        session.selected_source = result["source_id"]
+                    else:
+                        if session.selected_source not in {
+                            source["source_id"] for source in session.sources
+                        }:
+                            raise BackendError("Select a source first.")
+                        controller.client.update_source(session.selected_source, **fields)
+                    controller.refresh(session)
+
+                result = perform(session, None, save)
+                if not session.error and session.selected_source:
+                    current = next(
+                        (
+                            source
+                            for source in session.sources
+                            if source["source_id"] == session.selected_source
+                        ),
+                        None,
+                    )
+                    if current:
+                        result[source_kbs] = gr.update(
+                            choices=[
+                                (kb["name"], kb["knowledge_base_id"])
+                                for kb in session.kbs
+                                if kb.get("can_edit", True)
+                            ],
+                            value=current.get("knowledge_base_ids", []),
+                        )
+                        result[source_history] = history_rows(session, session.selected_source)
+                return result
+
+            return action
 
         def do_sync(session: Session) -> dict[Any, Any]:
             sid = session.selected_source
@@ -1267,6 +1751,7 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                     msg += f" {event['failed']} failed."
                 result = render(session)
                 result[sync_result] = msg
+                result[source_history] = history_rows(session, sid)
                 return result
             except BackendError as exc:
                 session.error = str(exc)
@@ -1284,13 +1769,59 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
             if not session.error:
                 session.selected_source = ""
                 result[source_selection] = ""
+                result[source_save] = gr.update(interactive=False, variant="secondary")
+                result[source_add_btn] = gr.update(variant="primary")
+                result[source_history] = []
             return result
 
         source_table.select(select_source, inputs=[state], **options)
         source_add_btn.click(
-            add_source, inputs=[state, source_new_name, source_new_path], **options
+            source_action(True),
+            inputs=[
+                state,
+                source_new_name,
+                source_new_path,
+                source_kbs,
+                source_enabled,
+                source_auto,
+                source_interval,
+                source_include,
+                source_exclude,
+                source_deleted,
+            ],
+            **options,
         )
-        sync_now_btn.click(do_sync, inputs=state, **options)
+        source_save.click(
+            source_action(False),
+            inputs=[
+                state,
+                source_new_name,
+                source_new_path,
+                source_kbs,
+                source_enabled,
+                source_auto,
+                source_interval,
+                source_include,
+                source_exclude,
+                source_deleted,
+            ],
+            **options,
+        )
+        source_history_refresh.click(
+            lambda session: {
+                state: session,
+                source_history: history_rows(session, session.selected_source)
+                if session.selected_source
+                else [],
+            },
+            inputs=state,
+            **options,
+        )
+        sync_now_btn.click(
+            do_sync,
+            inputs=state,
+            **{**options, "concurrency_id": "source-sync", "concurrency_limit": 2},
+        )
         delete_source_btn.click(do_delete_source, inputs=[state, delete_source_confirm], **options)
 
     demo.queue(max_size=32, default_concurrency_limit=1)

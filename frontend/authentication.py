@@ -379,6 +379,17 @@ def configure_auth(app: FastAPI, demo: gr.Blocks):
             },
         )
 
+    @app.get("/account/document/{document_id}")
+    def document_original(request: Request, document_id: UUID):
+        if not identity(request):
+            return RedirectResponse("/login", status_code=303)
+        try:
+            with api_identity(request.cookies.get(COOKIE, "")):
+                content, headers = client.document_original(str(document_id))
+            return Response(content, headers=headers)
+        except BackendError:
+            return page("Original unavailable.", 404)
+
     @app.get("/account")
     def account(request: Request):
         user = identity(request)

@@ -85,6 +85,34 @@ class BackendClient:
         result: dict[str, Any] = self.request("GET", f"/api/v1/documents/{document_id}/text")
         return result
 
+    def update_document(self, document_id: str, **fields: Any) -> dict[str, Any]:
+        return self.request("PATCH", f"/api/v1/documents/{document_id}", json=fields)
+
+    def document_original(self, document_id: str):
+        try:
+            with httpx.Client(
+                base_url=self.base_url,
+                timeout=self.timeout,
+                trust_env=False,
+                headers=self.request_headers,
+            ) as client:
+                response = client.get(f"/api/v1/documents/{document_id}/original")
+                if response.is_error:
+                    raise BackendError("The original is unavailable for your account.")
+                return response.content, {
+                    key: value
+                    for key, value in response.headers.items()
+                    if key.lower()
+                    in {
+                        "content-type",
+                        "content-disposition",
+                        "cache-control",
+                        "x-content-type-options",
+                    }
+                }
+        except httpx.HTTPError:
+            raise BackendError("The original could not be downloaded.") from None
+
     def document_chunks(self, document_id: str) -> list[dict[str, Any]]:
         """Return indexed chunks for a document from Qdrant."""
         result: list[dict[str, Any]] = self.request(
@@ -390,6 +418,7 @@ class BackendClient:
         include_patterns: list[str] | None = None,
         exclude_patterns: list[str] | None = None,
         on_delete: str = "remove",
+        enabled: bool = True,
     ) -> dict[str, Any]:
         """Create a new document source pointing to a local directory."""
         result: dict[str, Any] = self.request(
@@ -404,6 +433,7 @@ class BackendClient:
                 "include_patterns": include_patterns or ["*"],
                 "exclude_patterns": exclude_patterns or [],
                 "on_delete": on_delete,
+                "enabled": enabled,
             },
         )
         return result

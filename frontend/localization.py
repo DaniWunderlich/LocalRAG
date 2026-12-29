@@ -205,6 +205,63 @@ GERMAN = {
 }
 
 
+GERMAN.update(
+    {
+        "Shared source": "Freigegebene Quelle",
+        "### Source settings": "### Quelleneinstellungen",
+        "Select a source to edit its settings, or enter details and choose Add source. Changes apply on the next sync.": "Wähle eine Quelle zum Bearbeiten aus oder gib Daten ein und wähle Quelle hinzufügen. Änderungen gelten ab der nächsten Synchronisation.",
+        "Upload or legacy import": "Upload oder früherer Import",
+        "Inherit uses the backend default. Hybrid searches all allowed chunks with BM25; the optional reranker sorts the merged candidates.": "Inherit übernimmt den Backend-Standard. Die hybride Suche durchsucht alle erlaubten Abschnitte mit BM25; der optionale Reranker sortiert die zusammengeführten Treffer.",
+        "Open original": "Original öffnen",
+        "Indexing attachments…": "Anhänge werden indexiert…",
+        "File type": "Dateityp",
+        "Tag": "Tag",
+        "Document source": "Dokumentenquelle",
+        "Metadata filters": "Metadatenfilter",
+        "Indexing status": "Indexierungsstatus",
+        "Imported since (YYYY-MM-DD)": "Importiert ab (JJJJ-MM-TT)",
+        "Imported until (YYYY-MM-DD)": "Importiert bis (JJJJ-MM-TT)",
+        "Minimum size (KiB)": "Mindestgröße (KiB)",
+        "Maximum size (KiB)": "Maximalgröße (KiB)",
+        "Apply filters": "Filter anwenden",
+        "Reset filters": "Filter zurücksetzen",
+        "Knowledge base description": "Beschreibung der Wissensdatenbank",
+        "Save knowledge base": "Wissensdatenbank speichern",
+        "Document metadata": "Dokumentenmetadaten",
+        "Property": "Eigenschaft",
+        "Value": "Wert",
+        "Tags (one per line)": "Tags (eines pro Zeile)",
+        "Manual knowledge base assignments": "Manuelle Zuordnung zu Wissensdatenbanken",
+        "Save document metadata": "Dokumentenmetadaten speichern",
+        "Show indexed chunks": "Indexierte Abschnitte anzeigen",
+        "Source knowledge bases": "Wissensdatenbanken der Quelle",
+        "Source enabled": "Quelle aktiviert",
+        "Automatic synchronization": "Automatische Synchronisation",
+        "Sync interval (minutes)": "Intervall (Minuten)",
+        "When a source file is deleted": "Bei gelöschten Quelldateien",
+        "Include patterns (one per line)": "Einschlussmuster (eines pro Zeile)",
+        "Exclude patterns (one per line)": "Ausschlussmuster (eines pro Zeile)",
+        "Save source settings": "Quelleneinstellungen speichern",
+        "Refresh synchronization history": "Synchronisationsverlauf aktualisieren",
+        "Retry attachment indexing": "Anhang erneut indexieren",
+        "Cancel attachment indexing": "Indexierung des Anhangs abbrechen",
+        "Documents": "Dokumente",
+        "Chunks": "Abschnitte",
+        "Created": "Erstellt",
+        "Modified": "Geändert",
+        "Imported": "Importiert",
+        "Indexed": "Indexiert",
+        "Content hash": "Inhaltshash",
+        "Embedding model": "Embedding-Modell",
+        "Parser": "Parser",
+        "Version": "Version",
+        "Progress": "Fortschritt",
+        "Stage": "Verarbeitungsschritt",
+        "Up to {limit} per file. PDF, Office, text, HTML, CSV and images. Local OCR is bundled in the backend image.": "Bis zu {limit} pro Datei. PDF, Office, Text, HTML, CSV und Bilder. Lokale Texterkennung ist im Backend-Image enthalten.",
+    }
+)
+
+
 def translate(text: str, language: str) -> str:
     """Fall back to the original for technical errors without a known translation."""
     return GERMAN.get(text, text) if language == "de" else text
