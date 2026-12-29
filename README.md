@@ -14,7 +14,7 @@ Chat with your documents, entirely on your own infrastructure. A Gradio interfac
 connects FastAPI, Qdrant and your existing Ollama installation. No cloud AI account
 is required.
 
-Current release: **v0.6.0** - [Changelog](CHANGELOG.md).
+Current release: **v0.7.0** - [Changelog](CHANGELOG.md).
 
 ## What you can do
 

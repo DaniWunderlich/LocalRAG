@@ -2,6 +2,53 @@
 
 ## Unreleased
 
+## v0.7.0 — 2026-12-29
+
+### Added
+
+- **Three chunking strategies** (configurable via `CHUNKING_STRATEGY`):
+  - `fixed_size` (default) – existing boundary-aware chunking
+  - `recursive` – hierarchical split at paragraph → sentence → word level with configurable overlap
+  - `section_based` – preserves section content intact; oversized sections fall back to fixed-size
+
+- **Hybrid search with BM25 + RRF** (`HYBRID_SEARCH=true`, `HYBRID_BM25_WEIGHT`, default `0.3`):
+  - Dense vector retrieval runs with a wider candidate set (top_k × 3)
+  - BM25 re-scores candidates using `rank-bm25` (pure Python, no external service)
+  - Reciprocal Rank Fusion combines dense ranks and BM25 ranks
+  - Also available as a standalone BM25 reranker (`RAG_RERANKER=bm25`)
+
+- **BM25 reranker as standalone option** (`RAG_RERANKER=bm25`) – applies BM25 scoring without changing the retrieval candidate count.
+
+- **Minimum relevance score filter** (`RAG_MIN_SCORE`, default `0.0`) – chunks below threshold are discarded before context assembly.
+
+- **Near-duplicate chunk deduplication** – character bigram similarity removes overlapping excerpts from the context window automatically.
+
+- **LLM-based query rewriting** (`QUERY_REWRITE=true`) – follow-up questions are reformulated into self-contained search queries using the conversation history. Falls back to the original question on any error.
+
+- **Evaluation framework** (`eval/`):
+  - `eval/metrics.py` – Precision@K, Recall@K, MRR, Hit Rate, term coverage, latency
+  - `eval/evaluate.py` – offline evaluation script with document upload, search + generation runs, JSON report, and optional baseline comparison
+
+- 20 new backend tests covering chunking strategies, BM25 reranking, score filtering, deduplication, and evaluation metrics.
+
+### Configuration
+
+| Variable | Default | Description |
+|---|---|---|
+| `CHUNKING_STRATEGY` | `fixed_size` | `fixed_size`, `recursive` or `section_based` |
+| `HYBRID_SEARCH` | `false` | Enable BM25 + RRF hybrid retrieval |
+| `HYBRID_BM25_WEIGHT` | `0.3` | BM25 contribution weight in RRF (0–1) |
+| `RAG_RERANKER` | `none` | `none` or `bm25` |
+| `RAG_MIN_SCORE` | `0.0` | Minimum cosine similarity for retrieved chunks |
+| `QUERY_REWRITE` | `false` | Rewrite follow-up questions before retrieval |
+
+### Upgrade
+
+```powershell
+docker compose up -d --build --no-deps --wait backend frontend
+```
+
+No reindexing required. All new features are opt-in via environment variables.
 ## v0.6.0 — 2026-12-29
 
 ### Added
