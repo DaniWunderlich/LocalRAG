@@ -199,6 +199,67 @@ def test_login_upload_stream_export_account_and_two_user_isolation(account_ui):
             browser.close()
 
 
+@pytest.mark.parametrize("language", ["en", "de"])
+def test_library_knowledge_base_selection_rename_and_create_without_errors(account_ui, language):
+    url, api, _ = account_ui
+    alice = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD}).json()
+    header = {"Authorization": "Bearer " + alice["access_token"]}
+    name = f"Selection regression {language}"
+    existing = api.post(
+        "/api/v1/knowledge-bases",
+        headers=header,
+        json={"name": name, "description": "Original description"},
+    )
+    assert existing.status_code == 201
+    key = existing.json()["knowledge_base_id"]
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(locale="en-GB")
+        try:
+            page.goto(url + "/login")
+            page.locator('input[name="username"]').fill("alice")
+            page.locator('input[name="password"]').fill(PASSWORD)
+            page.get_by_role("button", name="Sign in / Anmelden").click()
+            expect(page.locator('#active-chat-marker [data-ready="true"]')).to_be_attached()
+            page.locator("#language").get_by_label(
+                "Deutsch" if language == "de" else "English", exact=True
+            ).check()
+            page.get_by_role(
+                "tab", name="Bibliothek" if language == "de" else "Library", exact=True
+            ).click()
+            page.locator("#kb-table").get_by_text(name, exact=True).last.click()
+            editor = page.locator("#kb-panel").get_by_placeholder("Name…", exact=True)
+            expect(editor).to_have_value(name)
+            errors = page.locator(".wrap .error, .validation-error, .toast-body.error")
+            expect(errors).to_have_count(0)
+            editor.click()
+            editor.fill(name + " renamed")
+            description = page.get_by_label(
+                "Beschreibung der Wissensdatenbank"
+                if language == "de"
+                else "Knowledge base description",
+                exact=True,
+            )
+            expect(description).to_have_value("Original description")
+            description.fill("Updated description")
+            page.get_by_role(
+                "button",
+                name="Wissensdatenbank speichern" if language == "de" else "Save knowledge base",
+                exact=True,
+            ).click()
+            expect(page.locator("#kb-table")).to_contain_text(name + " renamed")
+            updated = api.get("/api/v1/knowledge-bases/" + key, headers=header).json()
+            assert updated["name"] == name + " renamed"
+            assert updated["description"] == "Updated description"
+            editor.fill(name + " created")
+            page.locator("#kb-panel").get_by_role("button", name="Create", exact=True).click()
+            expect(page.locator("#kb-table")).to_contain_text(name + " created")
+            expect(editor).to_have_value("")
+            expect(errors).to_have_count(0)
+        finally:
+            browser.close()
+
+
 def test_metadata_originals_and_full_source_settings_in_authenticated_browser(account_ui):
     url, api, data = account_ui
     admin = api.post("/api/v1/auth/login", json={"username": "admin", "password": PASSWORD}).json()
@@ -268,6 +329,9 @@ def test_metadata_originals_and_full_source_settings_in_authenticated_browser(ac
                 and current["include_patterns"] == ["*.txt"]
             )
             page.locator("#source-table").get_by_text("Acceptance source", exact=True).last.click()
+            expect(page.get_by_label("Selected source", exact=True)).to_have_value(
+                "Acceptance source"
+            )
             panel.get_by_label("Automatic synchronization", exact=True).uncheck()
             panel.get_by_label("Sync interval (minutes)", exact=True).fill("23")
             page.locator("#save-source-settings").click()
