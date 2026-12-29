@@ -1,0 +1,8 @@
+ARG BASE_IMAGE=localrag-acceptance-backend
+FROM ${BASE_IMAGE}
+USER root
+ENV UV_CACHE_DIR=/tmp/uv-cache
+RUN uv sync --frozen --no-editable
+COPY tests/ /app/tests/
+USER app
+CMD ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "--disable-warnings"]
