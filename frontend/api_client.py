@@ -66,6 +66,27 @@ class BackendClient:
         """Remove an original and its complete vector index."""
         self.request("DELETE", f"/api/v1/documents/{document_id}")
 
+    def document_text(self, document_id: str) -> dict[str, Any]:
+        """Return the extracted page text for document preview."""
+        result: dict[str, Any] = self.request("GET", f"/api/v1/documents/{document_id}/text")
+        return result
+
+    def document_chunks(self, document_id: str) -> list[dict[str, Any]]:
+        """Return indexed chunks for a document from Qdrant."""
+        result: list[dict[str, Any]] = self.request(
+            "GET", f"/api/v1/documents/{document_id}/chunks"
+        )
+        return result
+
+    def retry_document(self, document_id: str) -> dict[str, Any]:
+        """Re-queue a failed or cancelled document for indexing."""
+        result: dict[str, Any] = self.request("POST", f"/api/v1/documents/{document_id}/retry")
+        return result
+
+    def cancel_indexing(self, document_id: str) -> None:
+        """Cancel a queued indexing job."""
+        self.request("DELETE", f"/api/v1/documents/{document_id}/jobs")
+
     def search(self, query: str, top_k: int) -> list[dict[str, Any]]:
         """Inspect retrieval independently of the chat model."""
         result: list[dict[str, Any]] = self.request(

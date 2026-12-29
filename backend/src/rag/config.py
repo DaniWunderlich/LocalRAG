@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     rag_answer_tokens: int = Field(default=1024, ge=64, le=32768)
     max_upload_bytes: int = Field(default=20 * 1024 * 1024, ge=1)
     document_storage_path: Path = Path("data/documents")
+    max_indexing_workers: int = Field(default=2, ge=1, le=16)
+    parser_provider: str = Field(default="default", pattern=r"^(default|docling)$")
 
     @model_validator(mode="after")
     def validate_overlap(self) -> Settings:

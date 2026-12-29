@@ -184,6 +184,37 @@ class QdrantProvider:
                     ),
                 )
 
+    async def fetch_document_chunks(self, document_id: UUID) -> list[dict[str, object]]:
+        """Return all stored chunk payloads for one document, ordered by chunk_index."""
+        with translate_errors():
+            if not await self.exists():
+                return []
+            scroll_filter = models.Filter(
+                must=[
+                    models.FieldCondition(
+                        key="document_id",
+                        match=models.MatchValue(value=str(document_id)),
+                    )
+                ]
+            )
+            all_points: list[dict[str, object]] = []
+            offset = None
+            while True:
+                result, next_offset = await self.client.scroll(
+                    self.collection,
+                    scroll_filter=scroll_filter,
+                    limit=100,
+                    offset=offset,
+                    with_payload=True,
+                    with_vectors=False,
+                )
+                for point in result:
+                    all_points.append(dict(point.payload or {}))
+                if next_offset is None:
+                    break
+                offset = next_offset
+            return sorted(all_points, key=lambda p: int(p.get("chunk_index", 0)))
+
     async def ping(self) -> bool:
         """Check connectivity without modifying the collection."""
         try:

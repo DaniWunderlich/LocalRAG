@@ -10,6 +10,7 @@ from fastapi import Request
 
 from rag.config import Settings
 from rag.errors import AppError
+from rag.ingestion.queue import IndexQueue
 from rag.models import Conversation, KnowledgeBase
 from rag.providers.ollama import OllamaClient
 from rag.providers.qdrant import QdrantProvider
@@ -34,6 +35,7 @@ class Services:
     registry: DocumentRegistry
     ollama: OllamaClient
     qdrant: QdrantProvider
+    queue: IndexQueue = field(default_factory=IndexQueue)
     chats: ConversationStore = field(init=False)
     kb_store: KnowledgeBaseStore = field(init=False)
     _conv_locks: dict[UUID, asyncio.Lock] = field(
@@ -166,6 +168,29 @@ class Services:
         self.prune_missing_attachments()
         default_kb = self._ensure_default_kb()
         self._migrate_library_documents(default_kb)
+
+    async def start_queue_workers(self) -> None:
+        """Start background indexing workers and re-enqueue interrupted jobs."""
+        from rag.ingestion.queue import AsyncIndexQueue  # noqa: PLC0415
+
+        if not isinstance(self.queue, AsyncIndexQueue):
+            return
+        await self.queue.start(
+            self.registry,
+            self.ollama,
+            self.qdrant,
+            self.settings,
+            self.settings.max_indexing_workers,
+        )
+        # Re-enqueue any documents left in queued state from before the restart.
+        for meta in self.registry.list():
+            if meta.status == "queued":
+                await self.queue.enqueue_id(meta.document_id)
+                logger.info("document_requeued", extra={"document_id": str(meta.document_id)})
+
+    async def stop_queue_workers(self) -> None:
+        """Shut down all background indexing workers cleanly."""
+        await self.queue.stop()
 
 
 def get_services(request: Request) -> Services:

@@ -18,7 +18,9 @@ class DocumentMeta(BaseModel):
     sha256: str
     uploaded_at: datetime
     chunk_count: int = 0
-    status: Literal["processing", "indexed", "failed", "deleting"] = "processing"
+    status: Literal["queued", "processing", "indexed", "failed", "cancelled", "deleting"] = (
+        "processing"
+    )
     error: str | None = None
     in_library: bool = True
     knowledge_base_ids: list[UUID] = Field(default_factory=list)

@@ -285,10 +285,23 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                     elem_id="document-table",
                 )
                 document_selection = gr.Textbox(label="Selected document", interactive=False)
+                with gr.Row():
+                    retry_document_confirm = gr.Checkbox(label="Retry indexing")
+                    retry_document_btn = gr.Button("Retry indexing", size="sm")
+                    cancel_document_confirm = gr.Checkbox(label="Cancel indexing")
+                    cancel_document_btn = gr.Button("Cancel indexing", size="sm", variant="stop")
                 delete_document_confirm = gr.Checkbox(
                     label="Delete the selected original and its index"
                 )
                 delete_document = gr.Button("Delete document", size="sm")
+                with gr.Accordion("Document preview", open=False, elem_id="doc-preview-panel"):
+                    preview_btn = gr.Button("Show document preview", size="sm")
+                    preview_text = gr.Textbox(
+                        label="Extracted text",
+                        lines=12,
+                        interactive=False,
+                        elem_id="doc-preview-text",
+                    )
                 with gr.Accordion("Search library", open=False):
                     query = gr.Textbox(label="Question or search terms", max_length=8000)
                     search = gr.Button("Find excerpts")
@@ -904,6 +917,9 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
             kb_filter,
             kb_delete_confirm,
             chat_kb_selector,
+            retry_document_confirm,
+            cancel_document_confirm,
+            preview_text,
         ]
         outputs = list(dict.fromkeys([*outputs, *localized]))
         options: dict[str, Any] = {
@@ -1082,6 +1098,42 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
         upload.click(upload_documents, inputs=[state, composer, library_upload], **options)
         delete_document.click(
             remove_document, inputs=[state, composer, delete_document_confirm], **options
+        )
+
+        def retry_doc(session: Session, confirmed: bool) -> dict[Any, Any]:
+            result = perform(session, None, lambda: controller.retry_document(session, confirmed))
+            result[retry_document_confirm] = False
+            return result
+
+        def cancel_doc(session: Session, confirmed: bool) -> dict[Any, Any]:
+            result = perform(
+                session, None, lambda: controller.cancel_document_indexing(session, confirmed)
+            )
+            result[cancel_document_confirm] = False
+            return result
+
+        def show_preview(session: Session) -> dict[Any, Any]:
+            if not session.selected_document:
+                return {preview_text: "Select a document first.", state: session}
+            try:
+                data = controller.client.document_text(str(session.selected_document))
+                text = "\n\n---\n\n".join(
+                    f"[Page {p.get('page', '')} | {p.get('section', '')}]\n{p['text']}"
+                    if p.get("page") or p.get("section")
+                    else p["text"]
+                    for p in data.get("pages", [])
+                )
+                return {preview_text: text or "No text extracted.", state: session}
+            except BackendError as exc:
+                return {preview_text: str(exc), state: session}
+
+        retry_document_btn.click(retry_doc, inputs=[state, retry_document_confirm], **options)
+        cancel_document_btn.click(cancel_doc, inputs=[state, cancel_document_confirm], **options)
+        preview_btn.click(
+            show_preview,
+            inputs=state,
+            outputs=[preview_text, state],
+            api_visibility="private",
         )
         detach.click(remove_attachment, inputs=[state, composer, detach_confirm], **options)
         search.click(search_library, inputs=[state, query], **options)

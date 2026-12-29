@@ -14,7 +14,18 @@ from api_client import BackendClient, BackendError
 from configuration import upload_limit
 from localization import translate
 
-FILE_TYPES = [".pdf", ".docx", ".txt", ".md", ".markdown"]
+FILE_TYPES = [
+    ".pdf",
+    ".docx",
+    ".txt",
+    ".md",
+    ".markdown",
+    ".html",
+    ".htm",
+    ".csv",
+    ".xlsx",
+    ".pptx",
+]
 
 
 @dataclass
@@ -547,4 +558,22 @@ class Workspace:
             self.client.add_document_to_kb(kb_id, document_id)
         else:
             self.client.remove_document_from_kb(kb_id, document_id)
+        self.refresh(session)
+
+    def retry_document(self, session: Session, confirmed: bool) -> None:
+        """Re-queue the selected failed or cancelled document."""
+        if not confirmed or session.selected_document not in {
+            item["document_id"] for item in session.documents
+        }:
+            raise BackendError("Select a failed document and confirm the retry.")
+        self.client.retry_document(str(session.selected_document))
+        self.refresh(session)
+
+    def cancel_document_indexing(self, session: Session, confirmed: bool) -> None:
+        """Cancel the selected queued indexing job."""
+        if not confirmed or session.selected_document not in {
+            item["document_id"] for item in session.documents
+        }:
+            raise BackendError("Select a queued document and confirm the cancellation.")
+        self.client.cancel_indexing(str(session.selected_document))
         self.refresh(session)
