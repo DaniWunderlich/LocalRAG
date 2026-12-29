@@ -1,6 +1,7 @@
 """Real HTTP accounts + Gradio callbacks with synthetic disposable storage."""
 
 import importlib
+import json
 import os
 import socket
 import subprocess
@@ -196,6 +197,47 @@ def test_login_upload_stream_export_account_and_two_user_isolation(account_ui):
             )
         finally:
             context.close()
+            browser.close()
+
+
+def test_model_comparison_after_new_chat_uses_authenticated_http_without_creating_chat(account_ui):
+    url, api, _ = account_ui
+    alice = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD}).json()
+    header = {"Authorization": "Bearer " + alice["access_token"]}
+    before = api.get("/api/v1/conversations", headers=header).json()
+    assert (
+        api.post(
+            "/api/v1/models/compare",
+            json={"message": "Explain", "models": ["chat:test", "chat:other"]},
+        ).status_code
+        == 401
+    )
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(locale="en-GB")
+        try:
+            page.goto(url + "/login")
+            page.locator('input[name="username"]').fill("alice")
+            page.locator('input[name="password"]').fill(PASSWORD)
+            page.get_by_role("button", name="Sign in / Anmelden").click()
+            expect(page.locator('#active-chat-marker [data-ready="true"]')).to_be_attached()
+            page.locator("#language").get_by_label("English", exact=True).check()
+            page.get_by_role("tab", name="Assistants & tools", exact=True).click()
+            expect(page.locator("#tools-notice textarea")).to_have_value("Tools ready.")
+            page.get_by_text("Compare local models", exact=True).click()
+            page.get_by_label("Comparison question", exact=True).fill("Explain the release")
+            page.get_by_role("button", name="Compare models", exact=True).click()
+            expect(page.get_by_label("Model answers and sources", exact=True)).to_have_value(
+                json.dumps(
+                    {
+                        model: {"answer": "A general answer from the local model.", "sources": []}
+                        for model in ["chat:test", "chat:other"]
+                    },
+                    indent=2,
+                )
+            )
+            assert api.get("/api/v1/conversations", headers=header).json() == before
+        finally:
             browser.close()
 
 

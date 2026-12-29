@@ -30,6 +30,7 @@ class OllamaStub:
     fail_embeddings: bool = False
     answer: str = "The release is on Friday. [Source 1]"
     general_answer: str = "A general answer from the local model."
+    chat_models: tuple[str, ...] = ("chat:test",)
     requests: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
 
     def respond(self, request: httpx.Request) -> httpx.Response:
@@ -41,7 +42,10 @@ class OllamaStub:
                 json={
                     "models": [
                         {"name": "embed:test", "digest": self.digest},
-                        {"name": "chat:test", "digest": "chat-revision-a"},
+                        *(
+                            {"name": model, "digest": "chat-revision-a"}
+                            for model in self.chat_models
+                        ),
                     ]
                 },
             )

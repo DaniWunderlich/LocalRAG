@@ -270,6 +270,41 @@ def test_comparison_does_not_mutate_chat(harness: Harness) -> None:
     )
 
 
+def test_model_comparison_without_chat_is_stateless_and_uses_no_library(harness: Harness) -> None:
+    chat = create(harness)
+    original = send(harness, chat)
+    assert (
+        harness.client.post(
+            "/api/v1/documents",
+            files={"file": ("private.txt", b"Private library facts", "text/plain")},
+        ).status_code
+        == 201
+    )
+    before = len(harness.ollama.requests)
+    info = AsyncMock(
+        side_effect=lambda model, capability: ModelInfo(model, "chat", context_length=8192)
+    )
+    with patch.object(harness.services.ollama, "model_info", new=info):
+        response = harness.client.post(
+            "/api/v1/models/compare",
+            json={"message": "Explain", "models": ["first", "second"]},
+        )
+    assert response.status_code == 200, response.text
+    assert set(response.json()) == {"first", "second"}
+    assert all(not answer["sources"] for answer in response.json().values())
+    requests = harness.ollama.requests[before:]
+    assert len(requests) == 2 and all(path == "/api/chat" for path, _ in requests)
+    assert all(body["messages"][-1]["content"] == "Explain" for _, body in requests)
+    assert harness.client.get(f"/api/v1/conversations/{chat}").json() == original
+    assert len(harness.services.chats.all()) == 1
+    assert (
+        harness.client.post(
+            "/api/v1/models/compare", json={"message": "X", "models": ["same", "same"]}
+        ).status_code
+        == 422
+    )
+
+
 def test_stream_rejects_intervening_settings_update(harness: Harness) -> None:
     chat = create(harness)
     original_stream = harness.services.ollama.chat_stream

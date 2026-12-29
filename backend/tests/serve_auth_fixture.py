@@ -29,7 +29,12 @@ if __name__ == "__main__":
     services = Services(
         settings,
         DocumentRegistry(settings.document_storage_path),
-        OllamaClient("http://ollama.test", transport=httpx.MockTransport(OllamaStub().respond)),
+        OllamaClient(
+            "http://ollama.test",
+            transport=httpx.MockTransport(
+                OllamaStub(chat_models=("chat:test", "chat:other")).respond
+            ),
+        ),
         QdrantProvider("http://qdrant.test", "browser_test", AsyncQdrantClient(":memory:")),
     )
     uvicorn.run(
