@@ -23,6 +23,167 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+@pytest.mark.parametrize(
+    "width,mode,language",
+    [(1440, "Light", "de"), (1440, "Dark", "en"), (390, "Dark", "de"), (390, "Light", "en")],
+)
+def test_clear_chat_is_in_composer_and_preserves_saved_messages(isolated_ui, width, mode, language):
+    url, backend = isolated_ui
+    backend.chats.clear()
+    backend.documents.clear()
+    key = backend.create("chat:test", 5, 0.2)["conversation_id"]
+    backend.send(key, "A saved question", "clear-view-test")
+    original = list(backend.chats[key]["messages"])
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(
+            viewport={"width": width, "height": 900},
+            locale="de-DE" if language == "de" else "en-GB",
+        )
+        try:
+            page.goto(url + "?chat=" + key)
+            expect(page.locator("#transcript")).to_contain_text("A saved question")
+            page.locator("#appearance").get_by_label(
+                mode if language == "en" else {"Light": "Hell", "Dark": "Dunkel"}[mode], exact=True
+            ).check()
+            page.locator("#language").get_by_label(
+                "Deutsch" if language == "de" else "English", exact=True
+            ).check()
+            page.locator("#composer textarea").fill("Keep this unsent draft")
+            clear = page.locator("#composer-actions #composer-clear")
+            expect(clear).to_be_visible()
+            expect(clear).to_have_attribute(
+                "aria-label", "Chat leeren" if language == "de" else "Clear chat"
+            )
+            assert page.locator("#transcript .user-row").first.evaluate(
+                "element => getComputedStyle(element, '::before').content"
+            ) == ('"DU"' if language == "de" else '"YOU"')
+            controls = [
+                page.locator(selector)
+                for selector in (
+                    "#composer-settings",
+                    "#composer-library",
+                    "#composer-clear",
+                    '#composer [data-testid="upload-button"]',
+                )
+            ]
+            boxes = [control.bounding_box() for control in controls]
+            assert all(boxes)
+            assert all(
+                left["x"] + left["width"] <= right["x"] + 2
+                for left, right in zip(boxes, boxes[1:], strict=False)
+            )
+            assert max(box["y"] for box in boxes) - min(box["y"] for box in boxes) < 3
+            expect(
+                page.locator(
+                    '#transcript button[aria-label="Clear"], #transcript button[aria-label="Chat leeren"]'
+                )
+            ).to_be_hidden()
+            artifacts = Path(__file__).parents[2] / ".tmp" / "ui-guidance"
+            artifacts.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(artifacts / f"composer-{width}-{mode}-{language}.png"))
+            clear.click()
+            expect(page.locator("#transcript")).not_to_contain_text("A saved question")
+            expect(page.locator("#composer textarea")).to_have_value("Keep this unsent draft")
+            assert backend.chats[key]["messages"] == original
+            page.reload()
+            expect(page.locator("#transcript")).to_contain_text("A saved question")
+        finally:
+            browser.close()
+
+
+@pytest.mark.parametrize("language", ["en", "de"])
+def test_library_help_temperature_and_appearance_follow_selected_language(isolated_ui, language):
+    from guidance import LIBRARY_HELP, TEMPERATURE_HELP
+    from localization import translate
+
+    url, _ = isolated_ui
+
+    def tr(text):
+        return translate(text, language)
+
+    sections = [
+        ("library-filters", "filters"),
+        ("kb-panel", "knowledge_bases"),
+        ("document-metadata-panel", "metadata"),
+        ("doc-preview-panel", "preview"),
+        ("library-search", "search"),
+    ]
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(locale="en-GB", viewport={"width": 1440, "height": 1000})
+        try:
+            page.goto(url)
+            expect(page.locator('#active-chat-marker [data-ready="true"]')).to_be_attached()
+            page.locator("#language").get_by_label(
+                "Deutsch" if language == "de" else "English", exact=True
+            ).check()
+            page.get_by_role("tab", name=tr("Library"), exact=True).click()
+            for section_id, help_key in sections:
+                section = page.locator("#" + section_id)
+                header = section.locator(".label-wrap").first
+                help_text = section.locator("#" + section_id + "-help")
+                if header.get_attribute("aria-expanded") == "true":
+                    header.click()
+                expect(help_text).to_be_hidden()
+                header.hover()
+                expect(header).to_have_attribute("title", tr(LIBRARY_HELP[help_key]))
+                header.click()
+                expect(help_text).to_be_visible()
+                expect(help_text).to_have_text(tr(LIBRARY_HELP[help_key]))
+                expect(header).to_have_attribute("title", "")
+                expect(header).to_have_attribute("aria-describedby", help_text.get_attribute("id"))
+            expect(page.locator("#kb-filter input")).to_have_value(tr("All knowledge bases"))
+            page.get_by_label(tr("Imported since (YYYY-MM-DD)"), exact=True).fill("invalid date")
+            page.locator("#apply-document-filters").click()
+            expect(page.locator("#workspace-error textarea")).to_have_value(
+                tr("Use dates in YYYY-MM-DD format.")
+            )
+            page.get_by_role("button", name=tr("Reset filters"), exact=True).click()
+            expect(page.locator("#workspace-error")).to_be_hidden()
+            expect(
+                page.locator("#kb-panel").get_by_role("button", name=tr("Create"), exact=True)
+            ).to_be_visible()
+            page.get_by_role("tab", name=tr("Settings"), exact=True).click()
+            appearance = page.locator("#appearance-help")
+            expect(appearance).to_contain_text(
+                "Sonne — Hell" if language == "de" else "Sun — Light"
+            )
+            expect(appearance).to_contain_text(
+                "Bildschirm — System" if language == "de" else "Screen — System"
+            )
+            expect(page.locator("#default-temperature")).to_contain_text(tr(TEMPERATURE_HELP))
+            if language == "de":
+                artifacts = Path(__file__).parents[2] / ".tmp" / "ui-guidance"
+                artifacts.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(artifacts / "settings-de.png"))
+            page.get_by_role("tab", name="Chats", exact=True).click()
+            page.locator("#composer-settings").click()
+            expect(page.locator("#chat-temperature")).to_contain_text(tr(TEMPERATURE_HELP))
+            page.locator("#close-chat-settings").click()
+            page.get_by_role("tab", name=tr("Assistants & tools"), exact=True).click()
+            expect(page.locator("#tools-notice textarea")).to_have_value(tr("Tools ready."))
+            expect(page.locator("#assistant-temperature")).to_contain_text(tr(TEMPERATURE_HELP))
+            page.get_by_text(tr("Retrieval overrides"), exact=True).click()
+            hybrid = page.get_by_label(tr("Hybrid search"), exact=True)
+            expect(hybrid).to_have_value(tr("inherit"))
+            page.locator("#assistant-name textarea").fill("English profile name stays unchanged")
+            hybrid.click()
+            page.get_by_role("option", name=tr("on"), exact=True).click()
+            page.locator("#language").get_by_label(
+                "English" if language == "de" else "Deutsch", exact=True
+            ).check()
+            other = "en" if language == "de" else "de"
+            expect(page.get_by_label(translate("Hybrid search", other), exact=True)).to_have_value(
+                translate("on", other)
+            )
+            expect(page.locator("#assistant-name textarea")).to_have_value(
+                "English profile name stays unchanged"
+            )
+        finally:
+            browser.close()
+
+
 def test_chat_navigation_remains_usable_during_another_chat_generation(isolated_ui):
     url, backend = isolated_ui
     backend.chats.clear()
