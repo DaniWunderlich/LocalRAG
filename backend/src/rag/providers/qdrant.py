@@ -41,8 +41,14 @@ class QdrantProvider:
         url: str,
         collection: str,
         client: AsyncQdrantClient | None = None,
+        *,
+        api_key: str | None = None,
     ) -> None:
-        self.client = client if client is not None else AsyncQdrantClient(url=url, timeout=10)
+        self.client = (
+            client
+            if client is not None
+            else AsyncQdrantClient(url=url, timeout=10, api_key=api_key)
+        )
         self.collection = collection
 
     async def close(self) -> None:

@@ -38,10 +38,9 @@ async def upload_document(services: Bundle, file: Annotated[UploadFile, File()])
             extra={"document_id": str(meta.document_id), "size_bytes": meta.size_bytes},
         )
         if not meta.knowledge_base_ids:
-            kbs = services.kb_store.list()
-            if kbs:
-                meta = meta.model_copy(update={"knowledge_base_ids": [kbs[0].knowledge_base_id]})
-                services.registry.save(meta)
+            default_kb = services._ensure_default_kb()
+            meta = meta.model_copy(update={"knowledge_base_ids": [default_kb.knowledge_base_id]})
+            services.registry.save(meta)
         if meta.status == "indexed":
             return meta
         return await services.queue.enqueue(
@@ -76,6 +75,7 @@ async def retry_document(document_id: UUID, services: Bundle) -> DocumentMeta:
     meta = services.registry.get(document_id)
     if meta is None:
         raise AppError("Document not found.", 404, "document_not_found")
+    services.require_write(services.registry, document_id)
     if meta.status not in {"failed", "cancelled"}:
         raise AppError("Only failed or cancelled documents can be retried.", 409, "invalid_status")
     return await services.queue.enqueue(
@@ -93,6 +93,7 @@ async def cancel_indexing(document_id: UUID, services: Bundle) -> Response:
     meta = services.registry.get(document_id)
     if meta is None:
         raise AppError("Document not found.", 404, "document_not_found")
+    services.require_write(services.registry, document_id)
     cancelled = await services.queue.cancel(document_id, services.registry)
     if not cancelled and meta.status != "cancelled":
         raise AppError("This document is not queued for indexing.", 409, "not_queued")

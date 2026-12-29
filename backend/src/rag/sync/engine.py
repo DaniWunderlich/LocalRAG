@@ -35,6 +35,8 @@ def _discover_files(root: Path, include: list[str], exclude: list[str]) -> list[
     for path in sorted(root.rglob("*")):
         if not path.is_file():
             continue
+        if not path.resolve().is_relative_to(root.resolve()):
+            continue
         if path.suffix.lower() not in _SUPPORTED_EXTENSIONS:
             continue
         rel = str(path.relative_to(root)).replace("\\", "/")

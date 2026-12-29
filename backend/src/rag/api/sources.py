@@ -1,6 +1,7 @@
 """Document source management and manual synchronisation endpoints."""
 
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated
 from uuid import UUID, uuid4
 
@@ -54,6 +55,9 @@ async def create_source(request: DocumentSourceCreate, services: Bundle) -> Docu
     from pathlib import Path  # noqa: PLC0415
 
     path = Path(request.path)
+    services.authorize_source_path(path)
+    for key in request.knowledge_base_ids:
+        services.require_write(services.kb_store, key)
     if not path.exists():
         raise AppError(
             f"The path '{request.path}' does not exist on this server.", 422, "path_not_found"
@@ -61,11 +65,14 @@ async def create_source(request: DocumentSourceCreate, services: Bundle) -> Docu
     if not path.is_dir():
         raise AppError(f"The path '{request.path}' is not a directory.", 422, "path_not_directory")
     now = datetime.now(UTC)
+    kb_ids = request.knowledge_base_ids
+    if services.settings.auth_enabled and not kb_ids:
+        kb_ids = [services._ensure_default_kb().knowledge_base_id]
     source = DocumentSource(
         source_id=uuid4(),
         name=request.name,
         path=str(path.resolve()),
-        knowledge_base_ids=request.knowledge_base_ids,
+        knowledge_base_ids=kb_ids,
         auto_sync=request.auto_sync,
         sync_interval_minutes=request.sync_interval_minutes,
         include_patterns=request.include_patterns,
@@ -75,7 +82,7 @@ async def create_source(request: DocumentSourceCreate, services: Bundle) -> Docu
         updated_at=now,
     )
     services.source_store.save(source)
-    return source
+    return services.source_store.get(source.source_id)
 
 
 @router.get("/{source_id}", response_model=DocumentSourceSummary)
@@ -90,6 +97,9 @@ async def update_source(
 ) -> DocumentSource:
     """Update source configuration."""
     source = require_source(source_id, services)
+    services.authorize_source_path(Path(source.path))
+    for key in request.knowledge_base_ids or []:
+        services.require_write(services.kb_store, key)
     updates: dict[str, object] = {"updated_at": datetime.now(UTC)}
     for field_name in (
         "name",
@@ -142,6 +152,7 @@ async def trigger_sync(source_id: UUID, services: Bundle) -> SyncEvent:
 
     source = require_source(source_id, services)
     async with services.scheduler.source_lock(source_id):
+        services.authorize_source_path(Path(source.path))
         event = await _sync(
             source,
             services.registry,

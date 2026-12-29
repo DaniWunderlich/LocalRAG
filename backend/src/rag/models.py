@@ -25,6 +25,7 @@ class DocumentMeta(BaseModel):
     in_library: bool = True
     knowledge_base_ids: list[UUID] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
+    owner_id: UUID | None = None
 
 
 class KnowledgeBase(BaseModel):
@@ -36,6 +37,8 @@ class KnowledgeBase(BaseModel):
     description: str = Field(default="", max_length=500)
     created_at: datetime
     updated_at: datetime
+    owner_id: UUID | None = None
+    shared_with: list[UUID] = Field(default_factory=list)
 
 
 class KnowledgeBaseSummary(BaseModel):
@@ -46,6 +49,9 @@ class KnowledgeBaseSummary(BaseModel):
     description: str = ""
     document_count: int
     updated_at: datetime
+    owner_id: UUID | None = None
+    shared_with: list[UUID] = Field(default_factory=list)
+    can_edit: bool = True
 
 
 class KnowledgeBaseCreate(BaseModel):
@@ -62,6 +68,7 @@ class KnowledgeBaseUpdate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     name: str | None = Field(default=None, min_length=1, max_length=120)
     description: str | None = Field(default=None, max_length=500)
+    shared_with: list[UUID] | None = Field(default=None, max_length=100)
 
 
 class DocumentSource(BaseModel):
@@ -83,6 +90,7 @@ class DocumentSource(BaseModel):
     last_synced_at: datetime | None = None
     last_sync_status: Literal["ok", "error", "partial", "never"] = "never"
     last_sync_error: str | None = None
+    owner_id: UUID | None = None
 
 
 class SyncRecord(BaseModel):
@@ -252,6 +260,7 @@ class Conversation(BaseModel):
     system_prompt: str = Field(default="", max_length=12000)
     response_language: str = Field(default="", max_length=80)
     retrieval: RetrievalOptions = Field(default_factory=RetrievalOptions)
+    owner_id: UUID | None = None
 
 
 class ConversationSummary(BaseModel):
@@ -329,6 +338,7 @@ class AssistantCreate(BaseModel):
 
 
 class Assistant(AssistantCreate):
+    owner_id: UUID | None = None
     profile_id: UUID
     created_at: datetime
     updated_at: datetime
@@ -342,6 +352,7 @@ class PromptCreate(BaseModel):
 
 
 class PromptTemplate(PromptCreate):
+    owner_id: UUID | None = None
     profile_id: UUID
     created_at: datetime
     updated_at: datetime

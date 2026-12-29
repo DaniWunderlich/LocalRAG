@@ -115,4 +115,4 @@ async def load_document(
             )
         )
         raise AppError("Original file could not be saved.", 503, "storage_unavailable") from exc
-    return meta
+    return registry.get(meta.document_id) or meta

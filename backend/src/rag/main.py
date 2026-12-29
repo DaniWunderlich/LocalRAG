@@ -1,5 +1,6 @@
 """FastAPI application factory, client lifecycle and safe error responses."""
 
+import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -12,6 +13,7 @@ from fastapi.responses import JSONResponse
 
 from rag.access import AccessBoundary
 from rag.api import (
+    auth,
     chat,
     chat_tools,
     conversations,
@@ -26,8 +28,10 @@ from rag.api import (
 from rag.config import Settings
 from rag.errors import AppError
 from rag.ingestion.queue import AsyncIndexQueue
+from rag.instance import InstanceLock
 from rag.providers.ollama import OllamaClient
 from rag.providers.qdrant import QdrantProvider
+from rag.scope import current_principal
 from rag.services import Services
 from rag.storage.documents import DocumentRegistry
 
@@ -67,34 +71,37 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        if services is None:
-            bundle = Services(
+        with InstanceLock(services.registry.path if services else config.document_storage_path):
+            bundle = services or Services(
                 config,
                 DocumentRegistry(config.document_storage_path),
                 OllamaClient(str(config.ollama_base_url), config.ollama_timeout_seconds),
-                QdrantProvider(str(config.qdrant_url), config.qdrant_collection),
+                QdrantProvider(
+                    str(config.qdrant_url),
+                    config.qdrant_collection,
+                    api_key=config.qdrant_api_key.get_secret_value() or None,
+                ),
                 queue=AsyncIndexQueue(),
             )
-        else:
-            bundle = services
-        handler = logging.StreamHandler()
-        handler.setFormatter(JsonFormatter())
-        logger = logging.getLogger("rag")
-        logger.addHandler(handler)
-        logger.setLevel(logging.INFO)
-        app.state.services = bundle
-        try:
-            await bundle.recover()
-            await bundle.start_queue_workers()
-            async with AsyncExitStack() as stack:
-                if mcp_app is not None:
-                    await stack.enter_async_context(mcp_app.router.lifespan_context(mcp_app))
-                yield
-        finally:
-            await bundle.stop_queue_workers()
-            await bundle.ollama.close()
-            await bundle.qdrant.close()
-            logger.removeHandler(handler)
+            handler = logging.StreamHandler()
+            handler.setFormatter(JsonFormatter())
+            logger = logging.getLogger("rag")
+            logger.addHandler(handler)
+            logger.setLevel(logging.INFO)
+            app.state.services = bundle
+            try:
+                await asyncio.to_thread(bundle.initialize_auth)
+                await bundle.recover()
+                await bundle.start_queue_workers()
+                async with AsyncExitStack() as stack:
+                    if mcp_app is not None:
+                        await stack.enter_async_context(mcp_app.router.lifespan_context(mcp_app))
+                    yield
+            finally:
+                await bundle.stop_queue_workers()
+                await bundle.ollama.close()
+                await bundle.qdrant.close()
+                logger.removeHandler(handler)
 
     app = FastAPI(title="Local RAG", version="0.8.0", lifespan=lifespan)
     app.add_middleware(AccessBoundary, settings=config)
@@ -108,13 +115,16 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         profiles.router,
         chat_tools.router,
         health.router,
+        auth.router,
     ):
         app.include_router(router)
     if config.knowledge_service_enabled:
         from rag.mcp_server import build_mcp
 
         app.include_router(knowledge.router)
-        server, mcp_app = build_mcp(lambda: app.state.services, config)
+        server, mcp_app = build_mcp(
+            lambda: app.state.services.for_principal(current_principal.get()), config
+        )
         app.state.mcp_server = server
         # Mount last so existing FastAPI routes retain their usual dispatch.
         app.mount("/", mcp_app)

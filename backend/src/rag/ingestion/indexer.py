@@ -38,7 +38,9 @@ async def index_document(
         )
         info = await ollama.model_info(settings.ollama_embedding_model, "embedding")
         await qdrant.delete_document(meta.document_id)
-        can_create = not any(item.status == "indexed" for item in registry.list())
+        can_create = not any(
+            item.status == "indexed" for item in getattr(registry, "raw", registry).list()
+        )
         for offset in range(0, len(chunks), 32):
             batch = chunks[offset : offset + 32]
             vectors = await ollama.embed(info.name, [chunk.text for chunk in batch])
