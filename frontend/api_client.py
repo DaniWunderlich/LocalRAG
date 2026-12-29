@@ -18,12 +18,14 @@ class BackendClient:
     def __init__(self) -> None:
         self.base_url = os.environ.get("BACKEND_URL", "http://localhost:8000").rstrip("/")
         self.timeout = float(os.environ.get("BACKEND_TIMEOUT_SECONDS", "600"))
+        token = os.environ.get("INTERNAL_API_TOKEN", "")
+        self.headers = {"Authorization": f"Bearer {token}"} if token else {}
 
     def request(self, method: str, path: str, **kwargs: Any) -> Any:
         """Translate network and API failures into messages safe for display."""
         try:
             with httpx.Client(
-                base_url=self.base_url, timeout=self.timeout, trust_env=False
+                base_url=self.base_url, timeout=self.timeout, trust_env=False, headers=self.headers
             ) as client:
                 response = client.request(method, path, **kwargs)
                 if response.is_error:
@@ -160,7 +162,7 @@ class BackendClient:
     def export_conversation(self, conversation_id: str, format: str) -> str:
         try:
             with httpx.Client(
-                base_url=self.base_url, timeout=self.timeout, trust_env=False
+                base_url=self.base_url, timeout=self.timeout, trust_env=False, headers=self.headers
             ) as client:
                 response = client.get(
                     f"/api/v1/conversations/{conversation_id}/export", params={"format": format}
@@ -256,7 +258,10 @@ class BackendClient:
         try:
             with (
                 httpx.Client(
-                    base_url=self.base_url, timeout=self.timeout, trust_env=False
+                    base_url=self.base_url,
+                    timeout=self.timeout,
+                    trust_env=False,
+                    headers=self.headers,
                 ) as client,
                 client.stream(
                     "POST",
@@ -265,6 +270,7 @@ class BackendClient:
                 ) as response,
             ):
                 if response.is_error:
+                    response.read()
                     try:
                         detail = response.json().get("detail")
                     except ValueError, AttributeError:
