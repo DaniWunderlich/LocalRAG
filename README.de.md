@@ -14,7 +14,7 @@ Chatte mit deinen Dokumenten, vollständig auf deiner eigenen Infrastruktur. Ein
 Gradio-Oberfläche verbindet FastAPI, Qdrant und deine vorhandene Ollama-Installation.
 Du brauchst kein Konto bei einem Cloud-KI-Anbieter.
 
-Aktueller Release: **v0.5.0** – [Änderungsübersicht](CHANGELOG.md) (auf Englisch).
+Aktueller Release: **v0.6.0** – [Änderungsübersicht](CHANGELOG.md) (auf Englisch).
 
 ## Was du damit machen kannst
 

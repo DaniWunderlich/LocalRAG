@@ -17,7 +17,14 @@ CONTENT_TYPES = {
     ".txt": "text/plain",
     ".md": "text/markdown",
     ".markdown": "text/markdown",
+    ".html": "text/html",
+    ".htm": "text/html",
+    ".csv": "text/csv",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 }
+
+_TEXT_TYPES = {"text/plain", "text/markdown", "text/html", "text/csv"}
 
 
 async def load_document(
@@ -35,9 +42,15 @@ async def load_document(
     if content_type == "text/markdown":
         allowed.add("text/plain")
         allowed.add("text/x-markdown")
+    if content_type == "text/html":
+        allowed.add("text/plain")
+    if content_type == "text/csv":
+        allowed.add("text/plain")
     if content_type is None or supplied_type not in allowed:
         raise AppError(
-            "Supported formats are PDF, DOCX, UTF-8 TXT and Markdown.", 415, "unsupported_file"
+            "Supported formats: PDF, DOCX, TXT, Markdown, HTML, CSV, XLSX, PPTX.",
+            415,
+            "unsupported_file",
         )
     data = bytearray()
     while block := await file.read(64 * 1024):
@@ -48,9 +61,17 @@ async def load_document(
         raise AppError("The document is empty.", 422, "empty_document")
     if content_type == "application/pdf" and not data.startswith(b"%PDF-"):
         raise AppError("The file is not a valid PDF.", 422, "invalid_document")
-    if content_type.endswith("wordprocessingml.document") and not data.startswith(b"PK"):
+    if (
+        content_type
+        and content_type.endswith("wordprocessingml.document")
+        and not data.startswith(b"PK")
+    ):
         raise AppError("The file is not a valid DOCX.", 422, "invalid_document")
-    if content_type.startswith("text/"):
+    if content_type and content_type.endswith(".sheet") and not data.startswith(b"PK"):
+        raise AppError("The file is not a valid XLSX.", 422, "invalid_document")
+    if content_type and content_type.endswith(".presentation") and not data.startswith(b"PK"):
+        raise AppError("The file is not a valid PPTX.", 422, "invalid_document")
+    if content_type in _TEXT_TYPES:
         try:
             text = data.decode("utf-8-sig")
             if any(ord(char) < 32 and char not in "\n\r\t\f" for char in text):
@@ -61,11 +82,14 @@ async def load_document(
             ) from exc
     digest = hashlib.sha256(data).hexdigest()
     existing = registry.find_by_hash(digest)
-    if existing is not None and existing.status != "failed":
+    if existing is not None and existing.status not in {"failed", "cancelled"}:
         if existing.status == "indexed" and (not in_library or not existing.in_library):
             if in_library and not existing.in_library:
                 existing = existing.model_copy(update={"in_library": True})
                 registry.save(existing)
+            return existing
+        # Allow re-upload of queued/processing documents to avoid duplicates.
+        if existing.status in {"queued", "processing"}:
             return existing
         raise AppError(
             f"This document already exists ({existing.document_id}).",
