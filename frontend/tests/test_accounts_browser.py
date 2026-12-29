@@ -329,6 +329,9 @@ def test_metadata_originals_and_full_source_settings_in_authenticated_browser(ac
                 and current["include_patterns"] == ["*.txt"]
             )
             page.locator("#source-table").get_by_text("Acceptance source", exact=True).last.click()
+            expect(page.get_by_label("Selected source", exact=True)).to_have_value(
+                "Acceptance source"
+            )
             panel.get_by_label("Automatic synchronization", exact=True).uncheck()
             panel.get_by_label("Sync interval (minutes)", exact=True).fill("23")
             page.locator("#save-source-settings").click()
