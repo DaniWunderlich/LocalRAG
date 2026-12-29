@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Slice 7 — Knowledge service
+
+- Opt-in REST v1 integration API for explicitly shared KBs: discovery, paginated
+  documents/content, scoped retrieval, grounded answers and persistent job status.
+- A standard MCP Streamable HTTP endpoint with six read-only tools, using the
+  official Python SDK (locked to 2.4.1). Current and legacy clients are supported.
+- Independent operator, read and optional indexing-write tokens; enabling the
+  service also protects legacy management endpoints. Gradio sends its operator
+  token server-side for normal, streaming and export requests.
+- Deny-by-default KB sharing, private-attachment isolation, host/origin validation,
+  scope rechecks and safe error handling. Explicit REST reindex requests reuse the
+  background queue; MCP exposes no writing tools.
+- Localhost-only Compose publication override, `.env.example` settings and English/
+  German integration guides. No user login, multi-user permissions or automatic
+  model downloads. Existing installations remain in local mode unless enabled.
+
 ### Added
 
 - Slice 6: persistent assistant profiles and reusable prompt templates with local

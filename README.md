@@ -37,6 +37,9 @@ Current release: **v0.8.0** - [Changelog](CHANGELOG.md).
   edit a user message or regenerate an answer in a new branch, and download chats
   as Markdown or JSON with their original source excerpts.
 - Compare two installed local models without changing the saved transcript.
+- Optionally share selected Knowledge Bases through a **token-protected REST API
+  and MCP server** for local tools and automations. Integration clients cannot
+  access private chats or attachments. See the [integration guide](INTEGRATION.md).
 - Summarise, compare or extract information from selected indexed documents,
   using Markdown, tables or validated JSON. Analysis uses all selected chunks;
   oversized selections return a context-limit message. Select fewer/smaller
@@ -80,8 +83,8 @@ or manual migration is required. No additional services or dependencies are need
 
 ## Development progress
 
-Slices 1–5 have landed on `main`; slice 6 adds assistants and chat tools. Slices
-7 (knowledge service/MCP) and 8 (server security/multi-user operation) remain open.
+Slices 1–6 have landed on `main`; slice 7 adds the knowledge service and MCP.
+Slice 8 (server security, backup/restore and multi-user operation) remains open.
 Earlier roadmap targets still have gaps: OCR/Docling is not implemented, rich
 metadata/tag management is limited, and hybrid retrieval lacks an independent
 sparse search. The evaluation tooling has no published real-model quality result.
@@ -193,7 +196,8 @@ volumes together. Changing the embedding model requires a controlled reindex.
 Library uploads are indexed in the background; private chat attachments still
 index synchronously. Answers stream as they are generated. Large documents or
 slower models can take time. The backend serialises mutations per chat and runs
-as a single instance. OCR and authentication are not included.
+as a single instance. OCR and multi-user accounts are not included. The optional
+knowledge service uses separate operator/read/write tokens and explicit KB sharing.
 Source excerpts show the evidence supplied to the model; answer quality and
 citation compliance still depend on the chosen model.
 
