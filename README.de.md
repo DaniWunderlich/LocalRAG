@@ -84,11 +84,11 @@ manuelle Migration oder zusätzliche Dienste erforderlich.
 
 ## Entwicklungsstand
 
-Slices 1–6 sind in `main` integriert; Slice 7 ergänzt Wissensschnittstelle und MCP.
-Slice 8 (Serverbetrieb, Backup/Restore, Sicherheit und Mehrbenutzerbetrieb) steht
-noch aus. Frühere Roadmap-Ziele haben Restlücken: OCR/Docling fehlt, die
-Metadaten-/Tagverwaltung ist eingeschränkt, und für hybride Suche fehlt ein
-unabhängiger Sparse-Suchlauf. Reale Modell-Evaluationsergebnisse sind nicht publiziert.
+Slices 1–8 sind in `main` integriert. Die Restanforderungen aus Slices 2–5
+sind im Roadmap-Abschluss umgesetzt: Metadaten und Tags, lokale OCR, optionales
+Docling, Hintergrundverarbeitung privater Anhänge, unabhängige Sparse-Suche und
+sichere Dokumentversionen. Konfiguration und Grenzen stehen im
+[Ingestion-Handbuch](INGESTION.de.md) und im [lokalen Modellvergleich](eval/README.md).
 
 ## Ein Blick in die Anwendung
 
@@ -201,10 +201,11 @@ erfordert eine kontrollierte Neuindexierung.
 
 ## Grenzen
 
-Bibliotheksuploads werden im Hintergrund indexiert; private Chat-Anhänge werden
-noch synchron verarbeitet. Antworten werden gestreamt. Große Dokumente oder
+Bibliotheksuploads und private Chat-Anhänge werden im Hintergrund indexiert,
+mit Fortschritt, Abbruch und Wiederholung. Antworten werden gestreamt. Große Dokumente oder
 langsamere Modelle können Zeit benötigen. Das Backend läuft als einzelne Instanz
-und serialisiert Änderungen pro Chat. OCR ist nicht enthalten. Optionale Serverkonten
+und serialisiert Änderungen pro Chat. Lokale OCR benötigt Tesseract und Poppler
+(im Backend-Image enthalten); Docling ist ein explizit optionaler Dienst. Optionale Serverkonten
 trennen die Benutzer; benannte KB-Freigaben erlauben Lesezugriff, während der Eigentümer
 die Inhalte verwaltet.
 Die optionale Wissensschnittstelle verwendet getrennte Betreiber-/Lese-/Schreibtokens

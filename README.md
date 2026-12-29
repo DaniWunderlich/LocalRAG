@@ -86,11 +86,11 @@ or manual migration is required. No additional services or dependencies are need
 
 ## Development progress
 
-Slices 1–6 have landed on `main`; slice 7 adds the knowledge service and MCP.
-Slice 8 (server security, backup/restore and multi-user operation) remains open.
-Earlier roadmap targets still have gaps: OCR/Docling is not implemented, rich
-metadata/tag management is limited, and hybrid retrieval lacks an independent
-sparse search. The evaluation tooling has no published real-model quality result.
+Slices 1–8 are integrated on `main`. The remaining requirements from slices 2–5
+are implemented in the roadmap completion change: metadata and tags, local OCR,
+optional Docling, background attachments, independent sparse retrieval and safe
+source versioning. See the [ingestion guide](INGESTION.md) and the
+[measured local-model comparison](eval/README.md) for configuration and limits.
 
 ## A look inside
 
@@ -197,10 +197,11 @@ volumes together. Changing the embedding model requires a controlled reindex.
 
 ## Limits
 
-Library uploads are indexed in the background; private chat attachments still
-index synchronously. Answers stream as they are generated. Large documents or
+Library uploads and private chat attachments are indexed in the background,
+with progress, cancellation and retry. Answers stream as they are generated. Large documents or
 slower models can take time. The backend serialises mutations per chat and runs
-as a single instance. OCR is not included. Optional server accounts isolate users;
+as a single instance. Local OCR requires Tesseract and Poppler (included in the
+backend image); Docling is an explicit optional service. Optional server accounts isolate users;
 shared KBs grant named read access and remain managed by their owner. The optional
 knowledge service uses separate operator/read/write tokens and explicit KB sharing.
 Source excerpts show the evidence supplied to the model; answer quality and
