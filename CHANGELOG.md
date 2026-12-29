@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+### Added
+
+- Slice 6: persistent assistant profiles and reusable prompt templates with local
+  CRUD APIs and a bilingual **Assistants & tools** tab. Applying a profile copies
+  its settings into a chat; profiles remain independent of saved transcripts.
+- Per-chat system prompt, response language and retrieval/reranking overrides in
+  both blocking and streamed generation, within the existing context budget.
+- Full-text saved-chat search, Markdown/JSON exports with source snapshots,
+  message branching, user-message editing and answer regeneration in new branches.
+  Original histories and attachment references are retained on model errors.
+- Comparison of two installed local models without changing the transcript.
+- Explicit document summaries, comparisons and structured extraction from library
+  documents or current-chat attachments. Analysis rejects oversized selections
+  instead of silently omitting chunks; JSON fields and citations are validated.
+
+### Changed
+
+- Streaming saves check the conversation revision and reject intervening changes
+  instead of adding an answer based on stale settings or history.
+- Existing chats load with compatible defaults. Assistant and prompt records use
+  the existing document volume; include their directories in backups. No new
+  dependencies, environment variables, model downloads or reindexing required.
+
 ## v0.8.0 — 2026-12-29
 
 ### Added

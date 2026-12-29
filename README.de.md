@@ -26,6 +26,16 @@ Aktueller Release: **v0.8.0** – [Änderungsübersicht](CHANGELOG.md) (auf Engl
   Wissensdatenbanken durchsuchen.
 - Speichere separate Chats, benenne sie um, ordne sie in Ordner ein und lösche
   sie über das Menü in der Seitenleiste.
+- Verwalte unter **Assistenten & Werkzeuge** unabhängige Assistentenprofile und
+  Prompt-Vorlagen. Modell, Systemprompt, Wissensdatenbanken, Temperatur,
+  Antwortsprache und Sucheinstellungen werden beim Anwenden in den Chat kopiert.
+- Durchsuche gespeicherte Nachrichten über **Chat suchen**, verzweige Chats an
+  einer Nachricht, bearbeite Benutzernachrichten oder generiere Antworten in einem
+  neuen Zweig. Exportiere Chats mit ihren Quellen als Markdown oder JSON.
+- Vergleiche zwei installierte lokale Modelle, ohne den Chatverlauf zu verändern.
+- Fasse ausgewählte indexierte Dokumente zusammen, vergleiche sie oder extrahiere
+  Informationen als Markdown, Tabelle oder validiertes JSON. Zu große Auswahlen
+  erzeugen einen Kontexthinweis, statt unbemerkt Dokumentteile auszulassen.
 - Nutze private Chat-Anhänge oder beziehe gezielt Dokumente aus der gemeinsamen
   Bibliothek ein. Dateien, die andere Chats noch verwenden, bleiben beim Löschen
   eines Chats erhalten.
@@ -35,6 +45,46 @@ Aktueller Release: **v0.8.0** – [Änderungsübersicht](CHANGELOG.md) (auf Engl
   Antworten werden Token für Token gestreamt – klicke **Generierung stoppen**,
   um jederzeit abzubrechen. Fehlgeschlagene Fragen bleiben für einen erneuten
   Versuch erhalten.
+
+## Assistenten und Chat-Werkzeuge verwenden
+
+Öffne **Assistenten & Werkzeuge** und wähle **Neues Profil**, um einen Assistenten
+oder eine Prompt-Vorlage anzulegen. Wähle ein gespeichertes Profil zum Bearbeiten.
+**Assistenten auf Chat anwenden** beziehungsweise **Vorlage auf Chat anwenden**
+kopiert die Werte in den aktuellen Chat oder erstellt einen Chat. Spätere Änderungen
+und das Löschen des Profils verändern vorhandene Chats nicht.
+
+Ohne ausgewählte Wissensdatenbanken verwendet ein Assistent private Anhänge und
+allgemeinen Chat. Eine leere Antwortsprache folgt der Sprache der Frage. `inherit`
+übernimmt die Backend-Sucheinstellung; BM25 sortiert bisher nur Vektorsuchtreffer
+neu. **Einstellungen des aktuellen Chats** ändert dessen Prompt und Antwortsprache.
+
+Unter **Chat-Zweige und Export** bestimmt die ausgewählte Nachricht den
+Verzweigungspunkt. Bearbeiten und Neugenerieren verwenden Benutzernachrichten;
+ohne Auswahl wird die letzte Benutzernachricht verwendet. Das Original bleibt
+erhalten. Bei einem Modellfehler bleibt der neue Zweig zum Wiederholen verfügbar.
+Bei langen Chats passen die jüngsten vollständigen Gesprächszüge ins Kontextbudget;
+der vollständige Verlauf bleibt gespeichert und exportierbar.
+
+Die Dokumentenanalyse verwendet ausdrücklich ausgewählte Bibliotheksdokumente
+und Anhänge des aktuellen Chats. Vergleiche benötigen mindestens zwei Dokumente.
+Bei einem Kontexthinweis wähle weniger/kleinere Dokumente oder erhöhe
+`RAG_CONTEXT_TOKENS` innerhalb der Modellgrenzen. JSON wird auf Dokumentfelder und
+Quellenverweise geprüft; Tabellenformat und inhaltliche Richtigkeit hängen vom
+lokalen Modell ab. Modellvergleiche zeigen beide Antworten mit Quellen separat.
+
+Profile liegen in `assistants/` und `prompts/` neben `chats/` auf dem Dokumentvolume.
+Sichere diese Verzeichnisse mit. Bestehende Chats erhalten leere Prompts und
+übernommene Sucheinstellungen. Es sind weder eine Neuindexierung noch eine
+manuelle Migration oder zusätzliche Dienste erforderlich.
+
+## Entwicklungsstand
+
+Slices 1–5 sind in `main` integriert; Slice 6 ergänzt Assistenten und Chat-Werkzeuge.
+Slices 7 (Knowledge Service/MCP) und 8 (Serverbetrieb/Sicherheit/Mehrbenutzerbetrieb)
+stehen noch aus. Frühere Roadmap-Ziele haben Restlücken: OCR/Docling fehlt, die
+Metadaten-/Tagverwaltung ist eingeschränkt, und für hybride Suche fehlt ein
+unabhängiger Sparse-Suchlauf. Reale Modell-Evaluationsergebnisse sind nicht publiziert.
 
 ## Ein Blick in die Anwendung
 
@@ -146,15 +196,16 @@ erfordert eine kontrollierte Neuindexierung.
 
 ## Grenzen
 
-Uploads werden synchron indexiert, und Antworten erscheinen als vollständige
-Nachrichten. Große Dokumente oder langsamere Modelle können Zeit benötigen.
-Das aktuelle Backend verarbeitet Änderungen nacheinander und läuft als einzelne
-Instanz. OCR und Authentifizierung sind nicht enthalten. Quellenauszüge zeigen
+Bibliotheksuploads werden im Hintergrund indexiert; private Chat-Anhänge werden
+noch synchron verarbeitet. Antworten werden gestreamt. Große Dokumente oder
+langsamere Modelle können Zeit benötigen. Das Backend läuft als einzelne Instanz
+und serialisiert Änderungen pro Chat. OCR und Authentifizierung sind nicht enthalten. Quellenauszüge zeigen
 die dem Modell bereitgestellten Belege; die Antwortqualität und die korrekte
 Quellenangabe hängen weiterhin vom gewählten Modell ab.
 
 ## Tests
 
 Für [Backend](backend/tests) und [Frontend](frontend/tests) gibt es automatisierte
-pytest-Tests. Der pytest-Badge zeigt das verwendete Testframework an. GitHub
-Actions ist noch nicht eingerichtet, daher gibt es keinen Live-CI-Teststatus.
+pytest-Tests. GitHub Actions prüft Lint/Format, Backend-Coverage, Frontend- und
+Playwright-Tests, Image-Builds und Compose-Konfiguration bei Pushes und PRs.
+Reguläre Tests nutzen synthetische Dokumente und Ollama-Doubles ohne Modelldownload.
