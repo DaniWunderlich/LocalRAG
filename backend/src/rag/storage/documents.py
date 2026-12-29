@@ -1,5 +1,6 @@
 """Atomic JSON metadata and original-file storage for one backend process."""
 
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -38,12 +39,21 @@ class DocumentRegistry:
         self._documents = TypeAdapter(dict[UUID, DocumentMeta]).validate_json(
             self.registry_path.read_bytes()
         )
+        self._content_locks: dict[str, asyncio.Lock] = {}
+        self._document_locks: dict[UUID, asyncio.Lock] = {}
+        self.index_tasks: dict[UUID, asyncio.Task] = {}
         if any(key != value.document_id for key, value in self._documents.items()):
             raise ValueError("Document registry IDs are inconsistent.")
 
     def file_path(self, document_id: UUID) -> Path:
         """Resolve an internal UUID, never a user-supplied filename."""
         return self.path / str(document_id)
+
+    def content_lock(self, key: str) -> asyncio.Lock:
+        return self._content_locks.setdefault(key, asyncio.Lock())
+
+    def document_lock(self, key: UUID) -> asyncio.Lock:
+        return self._document_locks.setdefault(key, asyncio.Lock())
 
     def get(self, document_id: UUID) -> DocumentMeta | None:
         """Find one document, including failed and interrupted uploads."""

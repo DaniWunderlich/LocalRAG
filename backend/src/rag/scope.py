@@ -117,7 +117,12 @@ class OwnedDocuments(OwnedStore):
                 update={
                     "knowledge_base_ids": [
                         key for key in record.knowledge_base_ids if key in allowed
+                    ],
+                    "manual_knowledge_base_ids": [
+                        key for key in record.manual_knowledge_base_ids if key in allowed
                     ]
+                    if record.manual_knowledge_base_ids is not None
+                    else None,
                 }
             )
         return record

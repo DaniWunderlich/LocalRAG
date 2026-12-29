@@ -217,6 +217,13 @@ class Services:
         migrated = 0
         for meta in self.registry.list():
             if meta.in_library and not meta.knowledge_base_ids:
+                if meta.manual_knowledge_base_ids is not None:
+                    valid = [
+                        key for key in meta.manual_knowledge_base_ids if self.kb_store.get(key)
+                    ]
+                    if valid:
+                        self.registry.save(meta.model_copy(update={"knowledge_base_ids": valid}))
+                    continue
                 kb = default_kb
                 if self.settings.auth_enabled and meta.owner_id != default_kb.owner_id:
                     kb = self._ensure_default_kb(owner_id=meta.owner_id)
@@ -237,10 +244,18 @@ class Services:
             for item in self.chats.all()
         ):
             return
-        self.registry.save(meta.model_copy(update={"status": "deleting"}))
-        await self.qdrant.delete_document(document_id)
-        self.registry.file_path(document_id).unlink(missing_ok=True)
-        self.registry.delete(document_id)
+        if meta.status in {"queued", "processing"} and not await self.queue.cancel(
+            document_id, self.registry
+        ):
+            raise AppError(
+                "Wait for attachment indexing before removing it.", 409, "indexing_active"
+            )
+        async with self.registry.document_lock(document_id):
+            self.registry.save(meta.model_copy(update={"status": "deleting"}))
+            await self.qdrant.delete_document(document_id)
+            self.registry.file_path(document_id).unlink(missing_ok=True)
+            (self.registry.path / "parsed" / f"{document_id}.json").unlink(missing_ok=True)
+            self.registry.delete(document_id)
 
     async def delete_conversation(self, conversation: Conversation) -> None:
         """Retain a deletion marker until all unshared attachments are removed."""

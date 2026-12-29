@@ -22,6 +22,12 @@ CONTENT_TYPES = {
     ".csv": "text/csv",
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".tif": "image/tiff",
+    ".tiff": "image/tiff",
+    ".bmp": "image/bmp",
 }
 
 _TEXT_TYPES = {"text/plain", "text/markdown", "text/html", "text/csv"}
@@ -48,7 +54,7 @@ async def load_document(
         allowed.add("text/plain")
     if content_type is None or supplied_type not in allowed:
         raise AppError(
-            "Supported formats: PDF, DOCX, TXT, Markdown, HTML, CSV, XLSX, PPTX.",
+            "Supported formats: PDF, DOCX, TXT, Markdown, HTML, CSV, XLSX, PPTX, PNG, JPEG, TIFF, BMP.",
             415,
             "unsupported_file",
         )
@@ -81,6 +87,12 @@ async def load_document(
                 "Text documents must contain valid UTF-8 text.", 422, "invalid_document"
             ) from exc
     digest = hashlib.sha256(data).hexdigest()
+    owner = getattr(getattr(registry, "principal", None), "user_id", "local")
+    async with registry.content_lock(f"{owner}:{digest}"):
+        return store_upload(filename, content_type, data, digest, registry, in_library)
+
+
+def store_upload(filename, content_type, data, digest, registry, in_library):
     existing = registry.find_by_hash(digest)
     if existing is not None and existing.status not in {"failed", "cancelled"}:
         if existing.status == "indexed" and (not in_library or not existing.in_library):
@@ -90,6 +102,9 @@ async def load_document(
             return existing
         # Allow re-upload of queued/processing documents to avoid duplicates.
         if existing.status in {"queued", "processing"}:
+            if in_library and not existing.in_library:
+                existing = existing.model_copy(update={"in_library": True})
+                registry.save(existing)
             return existing
         raise AppError(
             f"This document already exists ({existing.document_id}).",
@@ -105,6 +120,16 @@ async def load_document(
         in_library=in_library or bool(existing and existing.in_library),
         uploaded_at=existing.uploaded_at if existing else datetime.now(UTC),
     )
+    if existing:
+        meta = existing.model_copy(
+            update={
+                "status": "processing",
+                "error": None,
+                "progress": 0,
+                "stage": "pending",
+                "in_library": in_library or existing.in_library,
+            }
+        )
     registry.save(meta)
     try:
         atomic_write(registry.file_path(meta.document_id), bytes(data))

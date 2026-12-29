@@ -11,16 +11,12 @@ import hashlib
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from rag.errors import AppError
 from rag.ingestion.loader import CONTENT_TYPES
-from rag.models import DocumentMeta, DocumentSource, SyncEvent, SyncRecord
-from rag.providers.ollama import OllamaClient
-from rag.providers.qdrant import QdrantProvider
-from rag.storage.documents import DocumentRegistry, atomic_write
-from rag.storage.knowledge_bases import KnowledgeBaseStore
-from rag.storage.sources import SyncHistoryStore, SyncRecordStore
+from rag.models import DocumentMeta, SyncEvent, SyncRecord
+from rag.storage.documents import atomic_write
 
 logger = logging.getLogger(__name__)
 
@@ -56,211 +52,182 @@ def _hash_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def _ensure_kb_assignments(
-    meta: DocumentMeta, kb_ids: list[UUID], registry: DocumentRegistry
-) -> None:
-    """Add any missing KB assignments without removing existing ones."""
-    if not kb_ids:
-        return
-    missing = [k for k in kb_ids if k not in meta.knowledge_base_ids]
-    if missing:
-        registry.save(
-            meta.model_copy(update={"knowledge_base_ids": list(meta.knowledge_base_ids) + missing})
+def read_original(path, root, limit):
+    if not path.resolve().is_relative_to(root.resolve()):
+        raise AppError("A source file left its approved directory.", 403, "source_path_forbidden")
+    with path.open("rb") as file:
+        before = __import__("os").fstat(file.fileno())
+        if before.st_size > limit:
+            raise AppError("A source file exceeds the upload size limit.", 413, "file_too_large")
+        data = file.read(limit + 1)
+        after = __import__("os").fstat(file.fileno())
+    if len(data) > limit:
+        raise AppError("A source file exceeds the upload size limit.", 413, "file_too_large")
+    if not data or before.st_mtime_ns != after.st_mtime_ns or before.st_size != after.st_size:
+        raise AppError(
+            "A source file changed while being read or is empty. Retry synchronization.",
+            409,
+            "source_changed",
         )
+    return data, after
 
 
 async def sync_source(
-    source: DocumentSource,
-    registry: DocumentRegistry,
-    sync_records: SyncRecordStore,
-    sync_history: SyncHistoryStore,
-    kb_store: KnowledgeBaseStore,
-    ollama: OllamaClient,
-    qdrant: QdrantProvider,
-    settings: Settings,  # type: ignore[name-defined]  # noqa: F821
-) -> SyncEvent:
-    """Synchronise one source and return the event record."""
-    from rag.config import Settings  # noqa: PLC0415
-    from rag.ingestion.indexer import index_document  # noqa: PLC0415
-
-    assert isinstance(settings, Settings)
+    source, registry, sync_records, sync_history, kb_store, ollama, qdrant, settings
+):
+    """Index a replacement before moving its binding; never destroy shared versions."""
+    from rag.ingestion.indexer import index_document
+    from rag.sync.references import reconcile_document
 
     started = datetime.now(UTC)
-    added = changed = deleted = skipped = failed = 0
-    error_msg: str | None = None
-    status: str = "ok"
-
+    counts = dict(added=0, changed=0, deleted=0, skipped=0, failed=0)
+    error, status = None, "ok"
     try:
         root = Path(source.path)
         files = await asyncio.to_thread(
             _discover_files, root, source.include_patterns, source.exclude_patterns
         )
-        file_rel_paths: set[str] = set()
-
-        for file_path in files:
-            rel_path = str(file_path.relative_to(root)).replace("\\", "/")
-            file_rel_paths.add(rel_path)
-
+        discovered = set()
+        for path in files:
+            relative = path.relative_to(root).as_posix()
+            discovered.add(relative)
             try:
-                sha256 = await asyncio.to_thread(_hash_file, file_path)
-            except OSError as exc:
-                logger.warning("sync_hash_failed", extra={"path": rel_path, "error": str(exc)})
-                failed += 1
-                continue
-
-            existing = sync_records.get(source.source_id, rel_path)
-
-            if existing is not None and existing.sha256 == sha256:
-                meta = registry.get(existing.document_id)
-                if meta is not None:
-                    _ensure_kb_assignments(meta, source.knowledge_base_ids, registry)
-                skipped += 1
-                continue
-
-            content_type = CONTENT_TYPES.get(file_path.suffix.lower())
-            if content_type is None:
-                skipped += 1
-                continue
-
-            try:
-                file_data = await asyncio.to_thread(file_path.read_bytes)
-            except OSError as exc:
-                logger.warning("sync_read_failed", extra={"path": rel_path, "error": str(exc)})
-                failed += 1
-                continue
-
-            # Remove old vectors if this is a changed file
-            if existing is not None:
-                old_meta = registry.get(existing.document_id)
-                if old_meta is not None and old_meta.in_library:
-                    try:
-                        registry.save(old_meta.model_copy(update={"status": "deleting"}))
-                        await qdrant.delete_document(existing.document_id)
-                        registry.file_path(existing.document_id).unlink(missing_ok=True)
-                        registry.delete(existing.document_id)
-                    except Exception as exc:
-                        logger.warning(
-                            "sync_cleanup_failed",
-                            extra={"path": rel_path, "error": str(exc)},
-                        )
-                sync_records.delete(source.source_id, rel_path)
-
-            # Reuse existing indexed content when hash matches another record
-            existing_by_hash = registry.find_by_hash(sha256)
-            if existing_by_hash is not None and existing_by_hash.status == "indexed":
-                _ensure_kb_assignments(existing_by_hash, source.knowledge_base_ids, registry)
-                sync_records.save(
-                    SyncRecord(
-                        source_id=source.source_id,
-                        relative_path=rel_path,
-                        document_id=existing_by_hash.document_id,
-                        sha256=sha256,
-                        synced_at=datetime.now(UTC),
+                data, stat = await asyncio.to_thread(
+                    read_original, path, root, settings.max_upload_bytes
+                )
+                sha = hashlib.sha256(data).hexdigest()
+                owner = getattr(getattr(registry, "principal", None), "user_id", "local")
+                async with registry.content_lock(f"{owner}:{sha}"):
+                    old = sync_records.get(source.source_id, relative)
+                    old_meta = registry.get(old.document_id) if old else None
+                    kb_ids = source.knowledge_base_ids
+                    if not kb_ids:
+                        kb_ids = [kb.knowledge_base_id for kb in kb_store.list()[:1]]
+                    for key in kb_ids:
+                        if hasattr(kb_store, "require_write"):
+                            kb_store.require_write(key)
+                    meta = registry.find_by_hash(sha)
+                    if old and old.sha256 == sha and old_meta and old_meta.status == "indexed":
+                        meta = old_meta
+                    reused = meta is not None and meta.status == "indexed"
+                    version = (
+                        old.version + 1 if old and old.sha256 != sha else old.version if old else 1
                     )
-                )
-                skipped += 1
-                continue
-
-            doc_id = uuid4()
-            kb_ids = list(source.knowledge_base_ids)
-            if not kb_ids:
-                kbs = kb_store.list()
-                if kbs:
-                    kb_ids = [kbs[0].knowledge_base_id]
-
-            meta = DocumentMeta(
-                document_id=doc_id,
-                filename=file_path.name,
-                content_type=content_type,
-                size_bytes=len(file_data),
-                sha256=sha256,
-                uploaded_at=datetime.now(UTC),
-                in_library=True,
-                knowledge_base_ids=kb_ids,
-            )
-            registry.save(meta)
-            storage_path = registry.file_path(doc_id)
-            try:
-                await asyncio.to_thread(atomic_write, storage_path, file_data)
-            except OSError as exc:
-                registry.save(meta.model_copy(update={"status": "failed", "error": str(exc)}))
-                failed += 1
-                continue
-
-            try:
-                await index_document(meta, registry, ollama, qdrant, settings)
-            except AppError as exc:
-                logger.warning("sync_index_failed", extra={"path": rel_path, "error": exc.message})
-                failed += 1
-                continue
-
-            sync_records.save(
-                SyncRecord(
-                    source_id=source.source_id,
-                    relative_path=rel_path,
-                    document_id=doc_id,
-                    sha256=sha256,
-                    synced_at=datetime.now(UTC),
-                )
-            )
-            if existing is not None:
-                changed += 1
-            else:
-                added += 1
-
-        # Handle deleted files
-        for existing_record in sync_records.list_for_source(source.source_id):
-            if existing_record.relative_path not in file_rel_paths:
-                if source.on_delete == "remove":
-                    doc_meta = registry.get(existing_record.document_id)
-                    if doc_meta is not None and doc_meta.in_library:
-                        try:
-                            registry.save(doc_meta.model_copy(update={"status": "deleting"}))
-                            await qdrant.delete_document(existing_record.document_id)
-                            registry.file_path(existing_record.document_id).unlink(missing_ok=True)
-                            registry.delete(existing_record.document_id)
-                        except Exception as exc:
-                            logger.warning(
-                                "sync_delete_failed",
-                                extra={"path": existing_record.relative_path, "error": str(exc)},
+                    if not reused:
+                        if meta is None or meta.status == "deleting":
+                            meta = DocumentMeta(
+                                document_id=uuid4(),
+                                filename=path.name,
+                                content_type=CONTENT_TYPES[path.suffix.lower()],
+                                size_bytes=len(data),
+                                sha256=sha,
+                                uploaded_at=datetime.now(UTC),
+                                modified_at=datetime.fromtimestamp(stat.st_mtime, UTC),
+                                created_at=datetime.fromtimestamp(stat.st_birthtime, UTC)
+                                if hasattr(stat, "st_birthtime")
+                                else None,
+                                knowledge_base_ids=kb_ids,
+                                manual_knowledge_base_ids=[],
+                                source_managed=True,
+                                version=version,
+                                supersedes=old.document_id if old else None,
                             )
-                sync_records.delete(source.source_id, existing_record.relative_path)
-                deleted += 1
-
+                            registry.save(meta)
+                            atomic_write(registry.file_path(meta.document_id), data)
+                        try:
+                            await index_document(meta, registry, ollama, qdrant, settings)
+                        except asyncio.CancelledError:
+                            if asyncio.current_task().cancelling():
+                                raise
+                            raise AppError(
+                                "Indexing was cancelled. The previous source binding was retained.",
+                                409,
+                                "index_cancelled",
+                            ) from None
+                        meta = registry.get(meta.document_id)
+                    record = SyncRecord(
+                        source_id=source.source_id,
+                        relative_path=relative,
+                        document_id=meta.document_id,
+                        sha256=sha,
+                        synced_at=datetime.now(UTC),
+                        knowledge_base_ids=kb_ids,
+                        version=version,
+                        previous_document_id=old.document_id
+                        if old and old.document_id != meta.document_id
+                        else old.previous_document_id
+                        if old
+                        else None,
+                    )
+                    sync_records.save(record)
+                    try:
+                        await reconcile_document(
+                            meta.document_id, registry, sync_records, kb_store, qdrant
+                        )
+                    except Exception:
+                        if old:
+                            sync_records.save(old)
+                        else:
+                            sync_records.delete(source.source_id, relative)
+                        raise
+                    if (
+                        record.previous_document_id
+                        and record.previous_document_id != meta.document_id
+                    ):
+                        await reconcile_document(
+                            record.previous_document_id, registry, sync_records, kb_store, qdrant
+                        )
+                    if old and old.sha256 != sha:
+                        counts["changed"] += 1
+                    elif reused:
+                        counts["skipped"] += 1
+                    else:
+                        counts["added"] += 1
+            except Exception as exc:
+                counts["failed"] += 1
+                error = (
+                    exc.message
+                    if isinstance(exc, AppError)
+                    else "A source file could not be synchronized. Check its permissions and storage."
+                )
+                logger.warning("sync_file_failed", extra={"error_type": type(exc).__name__})
+        for old in sync_records.list_for_source(source.source_id):
+            if old.relative_path not in discovered:
+                try:
+                    sync_records.delete(source.source_id, old.relative_path)
+                    await reconcile_document(
+                        old.document_id,
+                        registry,
+                        sync_records,
+                        kb_store,
+                        qdrant,
+                        keep=source.on_delete == "keep",
+                    )
+                    counts["deleted"] += 1
+                except Exception as exc:
+                    counts["failed"] += 1
+                    error = (
+                        exc.message
+                        if isinstance(exc, AppError)
+                        else "A removed source file could not be cleaned up. Its original was retained."
+                    )
     except Exception as exc:
-        error_msg = str(exc)
-        status = "error"
-        logger.error(
-            "sync_source_failed",
-            extra={"source_id": str(source.source_id), "error": error_msg},
+        error = (
+            exc.message
+            if isinstance(exc, AppError)
+            else "The source directory could not be scanned. Check its path and permissions."
         )
-
-    if failed > 0 and status == "ok":
+        status = "error"
+        logger.warning("sync_source_failed", extra={"error_type": type(exc).__name__})
+    if counts["failed"] and status == "ok":
         status = "partial"
-
     event = SyncEvent(
         source_id=source.source_id,
         started_at=started,
         finished_at=datetime.now(UTC),
         status=status,
-        added=added,
-        changed=changed,
-        deleted=deleted,
-        skipped=skipped,
-        failed=failed,
-        error=error_msg,
+        error=error,
+        **counts,
     )
     sync_history.append(event)
-    logger.info(
-        "sync_completed",
-        extra={
-            "source_id": str(source.source_id),
-            "added": added,
-            "changed": changed,
-            "deleted": deleted,
-            "skipped": skipped,
-            "failed": failed,
-            "status": status,
-        },
-    )
     return event

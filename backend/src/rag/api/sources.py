@@ -40,6 +40,11 @@ def _summary(source: DocumentSource, services: Services) -> DocumentSourceSummar
         last_synced_at=source.last_synced_at,
         last_sync_status=source.last_sync_status,
         last_sync_error=source.last_sync_error,
+        knowledge_base_ids=source.knowledge_base_ids,
+        sync_interval_minutes=source.sync_interval_minutes,
+        include_patterns=source.include_patterns,
+        exclude_patterns=source.exclude_patterns,
+        on_delete=source.on_delete,
     )
 
 
@@ -74,6 +79,7 @@ async def create_source(request: DocumentSourceCreate, services: Bundle) -> Docu
         path=str(path.resolve()),
         knowledge_base_ids=kb_ids,
         auto_sync=request.auto_sync,
+        enabled=request.enabled,
         sync_interval_minutes=request.sync_interval_minutes,
         include_patterns=request.include_patterns,
         exclude_patterns=request.exclude_patterns,
@@ -95,14 +101,28 @@ async def get_source(source_id: UUID, services: Bundle) -> DocumentSourceSummary
 async def update_source(
     source_id: UUID, request: DocumentSourceUpdate, services: Bundle
 ) -> DocumentSource:
+    async with services.scheduler.source_lock(source_id):
+        return await _update_source(source_id, request, services)
+
+
+async def _update_source(source_id, request, services):
     """Update source configuration."""
     source = require_source(source_id, services)
-    services.authorize_source_path(Path(source.path))
+    if request.path is not None:
+        candidate = Path(request.path).resolve()
+        services.authorize_source_path(candidate)
+        if not candidate.is_dir():
+            raise AppError(
+                "The source path must be an existing directory.", 422, "path_not_directory"
+            )
+        request = request.model_copy(update={"path": str(candidate)})
+    services.authorize_source_path(Path(request.path or source.path))
     for key in request.knowledge_base_ids or []:
         services.require_write(services.kb_store, key)
     updates: dict[str, object] = {"updated_at": datetime.now(UTC)}
     for field_name in (
         "name",
+        "path",
         "knowledge_base_ids",
         "enabled",
         "auto_sync",
@@ -126,20 +146,21 @@ async def delete_source(
     remove_documents: bool = False,
 ) -> Response:
     """Delete a source. Pass remove_documents=true to also delete synced documents."""
-    require_source(source_id, services)
-    if remove_documents:
+    from rag.sync.references import reconcile_document
+
+    async with services.scheduler.source_lock(source_id):
+        require_source(source_id, services)
         for record in services.sync_records.list_for_source(source_id):
-            meta = services.registry.get(record.document_id)
-            if meta is not None and meta.in_library:
-                try:
-                    services.registry.save(meta.model_copy(update={"status": "deleting"}))
-                    await services.qdrant.delete_document(record.document_id)
-                    services.registry.file_path(record.document_id).unlink(missing_ok=True)
-                    services.registry.delete(record.document_id)
-                except Exception:
-                    pass
-    services.sync_records.delete_all_for_source(source_id)
-    services.source_store.delete(source_id)
+            services.sync_records.delete(source_id, record.relative_path)
+            await reconcile_document(
+                record.document_id,
+                services.registry,
+                services.sync_records,
+                services.kb_store,
+                services.qdrant,
+                keep=not remove_documents,
+            )
+        services.source_store.delete(source_id)
     return Response(status_code=204)
 
 
@@ -152,6 +173,7 @@ async def trigger_sync(source_id: UUID, services: Bundle) -> SyncEvent:
 
     source = require_source(source_id, services)
     async with services.scheduler.source_lock(source_id):
+        source = require_source(source_id, services)
         services.authorize_source_path(Path(source.path))
         event = await _sync(
             source,

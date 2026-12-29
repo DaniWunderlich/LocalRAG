@@ -30,6 +30,8 @@ class IndexQueue:
     Used by default in Services so that all existing tests stay synchronous.
     """
 
+    _active: set[UUID] = field(default_factory=set, init=False)
+
     async def enqueue(
         self,
         document_id: UUID,
@@ -46,15 +48,32 @@ class IndexQueue:
             raise AppError("Document not found.", 404, "document_not_found")
         if meta.status == "indexed" and not force:
             return meta
+        if document_id in self._active or document_id in registry.index_tasks:
+            return meta
         processing = meta.model_copy(
             update={"status": "processing", "error": None, "chunk_count": 0}
         )
         registry.save(processing)
-        return await index_document(processing, registry, ollama, qdrant, settings)
+        self._active.add(document_id)
+        try:
+            return await index_document(processing, registry, ollama, qdrant, settings)
+        finally:
+            self._active.discard(document_id)
 
     async def cancel(self, document_id: UUID, registry: DocumentRegistry) -> bool:
-        """Inline queue cannot cancel; jobs complete synchronously."""
-        return False
+        task = registry.index_tasks.get(document_id)
+        if task is None:
+            return False
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        current = registry.get(document_id)
+        if current and current.status in {"queued", "processing"}:
+            registry.save(
+                current.model_copy(
+                    update={"status": "cancelled", "stage": "cancelled", "progress": 0}
+                )
+            )
+        return True
 
     async def start(
         self,
@@ -81,6 +100,8 @@ class AsyncIndexQueue(IndexQueue):
     _ollama: OllamaClient | None = field(default=None, init=False)
     _qdrant: QdrantProvider | None = field(default=None, init=False)
     _settings: Settings | None = field(default=None, init=False)
+    _scheduled: set[UUID] = field(default_factory=set, init=False)
+    _running: dict[UUID, asyncio.Task] = field(default_factory=dict, init=False)
 
     async def enqueue(
         self,
@@ -98,23 +119,52 @@ class AsyncIndexQueue(IndexQueue):
             raise AppError("Document not found.", 404, "document_not_found")
         if meta.status == "indexed" and not force:
             return meta
-        queued = meta.model_copy(update={"status": "queued", "error": None, "chunk_count": 0})
+        if document_id in self._running or document_id in registry.index_tasks:
+            return meta
+        queued = meta.model_copy(
+            update={
+                "status": "queued",
+                "stage": "queued",
+                "progress": 0,
+                "error": None,
+                "chunk_count": 0,
+            }
+        )
         registry.save(queued)
-        await self._queue.put(document_id)
+        self._cancelled.discard(document_id)
+        await self.enqueue_id(document_id)
         logger.info("document_queued", extra={"document_id": str(document_id)})
         return queued
 
     async def enqueue_id(self, document_id: UUID) -> None:
         """Re-enqueue a document ID without changing its registry status (used at recovery)."""
-        await self._queue.put(document_id)
+        if document_id not in self._scheduled:
+            self._scheduled.add(document_id)
+            await self._queue.put(document_id)
 
     async def cancel(self, document_id: UUID, registry: DocumentRegistry) -> bool:
         """Cancel a queued (not yet processing) job; return True if the job was queued."""
         meta = registry.get(document_id)
-        if meta is None or meta.status != "queued":
+        if meta is None or meta.status not in {"queued", "processing"}:
             return False
+        if document_id in self._running:
+            task = self._running[document_id]
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            current = registry.get(document_id)
+            if current and current.status in {"queued", "processing"}:
+                registry.save(
+                    current.model_copy(
+                        update={"status": "cancelled", "stage": "cancelled", "progress": 0}
+                    )
+                )
+            return True
+        if document_id in registry.index_tasks:
+            return await super().cancel(document_id, registry)
         self._cancelled.add(document_id)
-        registry.save(meta.model_copy(update={"status": "cancelled"}))
+        registry.save(
+            meta.model_copy(update={"status": "cancelled", "stage": "cancelled", "progress": 0})
+        )
         logger.info("document_cancelled", extra={"document_id": str(document_id)})
         return True
 
@@ -138,10 +188,15 @@ class AsyncIndexQueue(IndexQueue):
 
     async def stop(self) -> None:
         """Cancel all worker tasks and wait for them to finish."""
+        interrupted = set(self._running)
         for task in self._workers:
             task.cancel()
         await asyncio.gather(*self._workers, return_exceptions=True)
         self._workers.clear()
+        for key in interrupted:
+            meta = self._registry.get(key)
+            if meta and meta.status == "cancelled":
+                self._registry.save(meta.model_copy(update={"status": "queued", "stage": "queued"}))
         logger.info("index_workers_stopped")
 
     async def _worker(self) -> None:
@@ -150,10 +205,18 @@ class AsyncIndexQueue(IndexQueue):
         while True:
             document_id = await self._queue.get()
             try:
-                await self._process(document_id)
+                task = asyncio.create_task(self._process(document_id))
+                self._running[document_id] = task
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    if asyncio.current_task().cancelling():
+                        raise
             except Exception:
                 pass  # errors are recorded in the registry by index_document
             finally:
+                self._running.pop(document_id, None)
+                self._scheduled.discard(document_id)
                 self._queue.task_done()
 
     async def _process(self, document_id: UUID) -> None:

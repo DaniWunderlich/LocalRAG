@@ -1,5 +1,7 @@
 """Typed document, retrieval and API data shared by the application modules."""
 
+from __future__ import annotations
+
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
@@ -26,6 +28,25 @@ class DocumentMeta(BaseModel):
     knowledge_base_ids: list[UUID] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     owner_id: UUID | None = None
+    created_at: datetime | None = None
+    modified_at: datetime | None = None
+    indexed_at: datetime | None = None
+    embedding_model: str | None = None
+    embedding_digest: str | None = None
+    parser_provider: str | None = None
+    progress: int = Field(default=0, ge=0, le=100)
+    stage: str = "pending"
+    source_ids: list[UUID] = Field(default_factory=list)
+    source_managed: bool = False
+    manual_knowledge_base_ids: list[UUID] | None = None
+    version: int = Field(default=1, ge=1)
+    supersedes: UUID | None = None
+
+
+class DocumentUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    tags: list[str] | None = Field(default=None, max_length=50)
+    knowledge_base_ids: list[UUID] | None = Field(default=None, max_length=100)
 
 
 class KnowledgeBase(BaseModel):
@@ -102,6 +123,9 @@ class SyncRecord(BaseModel):
     document_id: UUID
     sha256: str
     synced_at: datetime
+    knowledge_base_ids: list[UUID] = Field(default_factory=list)
+    version: int = Field(default=1, ge=1)
+    previous_document_id: UUID | None = None
 
 
 class SyncEvent(BaseModel):
@@ -127,6 +151,7 @@ class DocumentSourceCreate(BaseModel):
     path: str = Field(min_length=1)
     knowledge_base_ids: list[UUID] = Field(default_factory=list)
     auto_sync: bool = False
+    enabled: bool = True
     sync_interval_minutes: int = Field(default=60, ge=1, le=10080)
     include_patterns: list[str] = Field(default_factory=lambda: ["*"])
     exclude_patterns: list[str] = Field(default_factory=list)
@@ -138,6 +163,7 @@ class DocumentSourceUpdate(BaseModel):
 
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     name: str | None = Field(default=None, min_length=1, max_length=120)
+    path: str | None = Field(default=None, min_length=1)
     knowledge_base_ids: list[UUID] | None = None
     enabled: bool | None = None
     auto_sync: bool | None = None
@@ -159,6 +185,11 @@ class DocumentSourceSummary(BaseModel):
     last_synced_at: datetime | None
     last_sync_status: Literal["ok", "error", "partial", "never"]
     last_sync_error: str | None = None
+    knowledge_base_ids: list[UUID] = Field(default_factory=list)
+    sync_interval_minutes: int = 60
+    include_patterns: list[str] = Field(default_factory=lambda: ["*"])
+    exclude_patterns: list[str] = Field(default_factory=list)
+    on_delete: Literal["remove", "keep"] = "remove"
 
 
 class PageContent(BaseModel):
@@ -186,6 +217,8 @@ class Source(PageContent):
     chunk_index: int
     score: float
     embedding_model: str
+    score_kind: Literal["dense", "bm25"] = "dense"
+    fusion_score: float | None = None
 
 
 class SearchRequest(BaseModel):
@@ -194,6 +227,7 @@ class SearchRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     query: str = Field(min_length=1, max_length=8000)
     top_k: int | None = Field(default=None, ge=1, le=20)
+    retrieval: RetrievalOptions | None = None
 
 
 class ChatRequest(BaseModel):
@@ -204,6 +238,7 @@ class ChatRequest(BaseModel):
     model: str | None = Field(default=None, min_length=1, max_length=200)
     top_k: int | None = Field(default=None, ge=1, le=20)
     temperature: float | None = Field(default=None, ge=0, le=1)
+    retrieval: RetrievalOptions | None = None
 
 
 class ChatResponse(BaseModel):
