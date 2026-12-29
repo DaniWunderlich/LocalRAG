@@ -7,6 +7,8 @@ from typing import Any
 
 import httpx
 
+from identity import api_token, server_mode
+
 
 class BackendError(Exception):
     """An actionable error that may be displayed in the browser."""
@@ -21,11 +23,21 @@ class BackendClient:
         token = os.environ.get("INTERNAL_API_TOKEN", "")
         self.headers = {"Authorization": f"Bearer {token}"} if token else {}
 
+    @property
+    def request_headers(self) -> dict[str, str]:
+        if server_mode():
+            token = api_token.get()
+            return {"Authorization": f"Bearer {token}"} if token else {}
+        return self.headers
+
     def request(self, method: str, path: str, **kwargs: Any) -> Any:
         """Translate network and API failures into messages safe for display."""
         try:
             with httpx.Client(
-                base_url=self.base_url, timeout=self.timeout, trust_env=False, headers=self.headers
+                base_url=self.base_url,
+                timeout=self.timeout,
+                trust_env=False,
+                headers=self.request_headers,
             ) as client:
                 response = client.request(method, path, **kwargs)
                 if response.is_error:
@@ -162,7 +174,10 @@ class BackendClient:
     def export_conversation(self, conversation_id: str, format: str) -> str:
         try:
             with httpx.Client(
-                base_url=self.base_url, timeout=self.timeout, trust_env=False, headers=self.headers
+                base_url=self.base_url,
+                timeout=self.timeout,
+                trust_env=False,
+                headers=self.request_headers,
             ) as client:
                 response = client.get(
                     f"/api/v1/conversations/{conversation_id}/export", params={"format": format}
@@ -261,7 +276,7 @@ class BackendClient:
                     base_url=self.base_url,
                     timeout=self.timeout,
                     trust_env=False,
-                    headers=self.headers,
+                    headers=self.request_headers,
                 ) as client,
                 client.stream(
                     "POST",

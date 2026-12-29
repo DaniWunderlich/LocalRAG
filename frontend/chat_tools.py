@@ -8,6 +8,7 @@ from typing import Any
 import gradio as gr
 
 from api_client import BackendError
+from identity import server_mode
 from localization import translate
 from workspace import Session, Workspace, read_draft
 
@@ -94,7 +95,11 @@ def build_chat_tools(
             [("Markdown", "markdown"), ("JSON", "json")], value="markdown", label="Export format"
         )
         export = gr.Button("Export chat", elem_id="export-chat")
-        download = gr.File(label="Chat export", interactive=False, elem_id="chat-export")
+        download = (
+            gr.HTML(label="Chat export", elem_id="chat-export")
+            if server_mode()
+            else gr.File(label="Chat export", interactive=False, elem_id="chat-export")
+        )
     with gr.Accordion("Compare local models", open=False):
         comparison_question = gr.Textbox(label="Comparison question", max_length=8000)
         with gr.Row():
@@ -454,6 +459,10 @@ def build_chat_tools(
     def export_chat(session: Session, format: str) -> dict[Any, Any]:
         def action() -> dict[Any, Any]:
             key = require_chat(session)
+            if server_mode():
+                return {
+                    download: f'<a href="/account/export/{key}?format={format}" download>Download {format.upper()}</a>'
+                }
             content = controller.client.export_conversation(key, format)
             directory = Path(tempfile.mkdtemp(prefix="localrag-export-"))
             path = directory / f"chat-{key}.{'json' if format == 'json' else 'md'}"
