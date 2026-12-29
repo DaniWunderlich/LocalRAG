@@ -37,9 +37,9 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parents[1] / "frontend"))
+sys.path.insert(0, str(Path(__file__).parents[1]))
 
-from api_client import BackendClient, BackendError  # noqa: E402
+from eval.client import BackendClient, BackendError  # noqa: E402
 from eval.metrics import (  # noqa: E402
     aggregate_metrics,
     answer_contains_terms,
@@ -81,7 +81,7 @@ def wait_for_indexed(client: BackendClient, timeout: int = 60) -> None:
             return
         print(f"  Waiting for {pending} document(s) to finish indexing…")
         time.sleep(2)
-    print("  Warning: some documents may not be fully indexed.")
+    raise BackendError("Evaluation indexing timed out; results would be incomplete.")
 
 
 def run_eval(
@@ -108,6 +108,19 @@ def run_eval(
             retrieval_ms = (time.perf_counter() - t0) * 1000
         except BackendError as exc:
             print(f"  [{q_id}] retrieval FAILED: {exc}")
+            results.append(
+                {
+                    "id": q_id,
+                    "question": question,
+                    "answerable": answerable,
+                    "error": "retrieval_failed",
+                    "precision": 0 if answerable else None,
+                    "recall": 0 if answerable else None,
+                    "reciprocal_rank": 0 if answerable else None,
+                    "hit_rate": 0 if answerable else None,
+                    "latency_ms": (time.perf_counter() - t0) * 1000,
+                }
+            )
             continue
 
         retrieved_names = [s["filename"] for s in sources]
@@ -120,7 +133,8 @@ def run_eval(
         answer = ""
         generation_ms = 0.0
         term_coverage: dict[str, bool] = {}
-        if chat_model and answerable:
+        generation_error = None
+        if chat_model:
             try:
                 t1 = time.perf_counter()
                 resp = client.chat(question, chat_model, k, 0.0)
@@ -129,19 +143,24 @@ def run_eval(
                 term_coverage = answer_contains_terms(answer, expected_terms)
             except BackendError as exc:
                 print(f"  [{q_id}] generation FAILED: {exc}")
+                generation_error = "generation_failed"
 
-        term_hit = sum(term_coverage.values()) / max(len(term_coverage), 1) if term_coverage else 0.0
+        term_hit = (
+            sum(term_coverage.values()) / max(len(term_coverage), 1) if term_coverage else 0.0
+        )
         result = {
             "id": q_id,
             "question": question,
+            "answerable": answerable,
+            "error": generation_error,
             "expected_docs": expected_docs,
             "retrieved_docs": retrieved_names,
-            "precision": prec,
-            "recall": rec,
-            "reciprocal_rank": rr,
-            "hit_rate": float(hr),
+            "precision": prec if answerable else None,
+            "recall": rec if answerable else None,
+            "reciprocal_rank": rr if answerable else None,
+            "hit_rate": float(hr) if answerable else None,
             "term_coverage": term_coverage,
-            "term_hit_rate": term_hit,
+            "term_hit_rate": term_hit if answerable and chat_model else None,
             "latency_ms": retrieval_ms,
             "generation_ms": generation_ms,
             "answer_excerpt": answer[:200] if answer else "",
@@ -167,6 +186,7 @@ def main() -> None:
     args = parser.parse_args()
 
     import os
+
     os.environ["BACKEND_URL"] = args.backend_url
 
     client = BackendClient()
@@ -204,11 +224,11 @@ def main() -> None:
 
     output_path = args.output or f"eval/results-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S')}.json"
     Path(output_path).write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"\n── Aggregate ──────────────────────────")
+    print("\n── Aggregate ──────────────────────────")
     for metric, value in agg.items():
         print(f"  {metric:<20} {value:.4f}")
     if "baseline_delta" in report:
-        print(f"\n── Delta vs baseline ──────────────────")
+        print("\n── Delta vs baseline ──────────────────")
         for metric, delta in report["baseline_delta"].items():
             sign = "+" if delta >= 0 else ""
             print(f"  {metric:<20} {sign}{delta:.4f}")

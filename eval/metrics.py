@@ -26,8 +26,8 @@ def recall_at_k(retrieved: list[str], relevant: list[str]) -> float:
     """R@K: fraction of relevant docs found in the retrieved set."""
     if not relevant:
         return 1.0
-    hit = sum(1 for doc in relevant if doc in set(retrieved))
-    return hit / len(relevant)
+    expected = set(relevant)
+    return len(expected.intersection(retrieved)) / len(expected)
 
 
 def reciprocal_rank(retrieved: list[str], relevant: list[str]) -> float:
@@ -46,7 +46,10 @@ def hit_rate(retrieved: list[str], relevant: list[str]) -> bool:
 def answer_contains_terms(answer: str, expected_terms: list[str]) -> dict[str, bool]:
     """Check which expected terms appear (case-insensitive) in the answer."""
     answer_lower = answer.lower()
-    return {term: re.search(re.escape(term.lower()), answer_lower) is not None for term in expected_terms}
+    return {
+        term: re.search(re.escape(term.lower()), answer_lower) is not None
+        for term in expected_terms
+    }
 
 
 def aggregate_metrics(results: list[dict]) -> dict[str, float]:
@@ -58,8 +61,5 @@ def aggregate_metrics(results: list[dict]) -> dict[str, float]:
     if not results:
         return {}
     keys = ["precision", "recall", "reciprocal_rank", "hit_rate", "term_hit_rate", "latency_ms"]
-    return {
-        key: sum(r.get(key, 0.0) for r in results) / len(results)
-        for key in keys
-        if any(key in r for r in results)
-    }
+    values = {key: [row[key] for row in results if row.get(key) is not None] for key in keys}
+    return {key: sum(items) / len(items) for key, items in values.items() if items}
