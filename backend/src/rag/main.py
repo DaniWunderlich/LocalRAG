@@ -3,19 +3,21 @@
 import json
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import UTC, datetime
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from rag.access import AccessBoundary
 from rag.api import (
     chat,
     chat_tools,
     conversations,
     documents,
     health,
+    knowledge,
     knowledge_bases,
     profiles,
     search,
@@ -60,10 +62,12 @@ class JsonFormatter(logging.Formatter):
 def create_app(settings: Settings | None = None, services: Services | None = None) -> FastAPI:
     """Create an isolated app; settings and service clients can be replaced in tests."""
 
+    config = services.settings if services else settings or Settings()
+    mcp_app = None
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if services is None:
-            config = settings or Settings()
             bundle = Services(
                 config,
                 DocumentRegistry(config.document_storage_path),
@@ -82,7 +86,10 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         try:
             await bundle.recover()
             await bundle.start_queue_workers()
-            yield
+            async with AsyncExitStack() as stack:
+                if mcp_app is not None:
+                    await stack.enter_async_context(mcp_app.router.lifespan_context(mcp_app))
+                yield
         finally:
             await bundle.stop_queue_workers()
             await bundle.ollama.close()
@@ -90,6 +97,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             logger.removeHandler(handler)
 
     app = FastAPI(title="Local RAG", version="0.8.0", lifespan=lifespan)
+    app.add_middleware(AccessBoundary, settings=config)
     for router in (
         documents.router,
         search.router,
@@ -102,6 +110,14 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         health.router,
     ):
         app.include_router(router)
+    if config.knowledge_service_enabled:
+        from rag.mcp_server import build_mcp
+
+        app.include_router(knowledge.router)
+        server, mcp_app = build_mcp(lambda: app.state.services, config)
+        app.state.mcp_server = server
+        # Mount last so existing FastAPI routes retain their usual dispatch.
+        app.mount("/", mcp_app)
 
     @app.exception_handler(AppError)
     async def application_error(request: Request, error: AppError) -> JSONResponse:
