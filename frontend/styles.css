@@ -42,7 +42,7 @@ h2 { font-size:21px !important; font-weight:500 !important; }
 #find-chat, #find-chat > label, #find-chat textarea, #find-chat input { border:0 !important; background:transparent !important; box-shadow:none !important; }
 #find-chat textarea, #find-chat input { padding:10px 12px; }
 #find-chat:focus-within { outline:2px solid var(--rag-accent); outline-offset:2px; border-radius:5px; }
-html[lang="de"] #transcript .user-row::before { content:"DU"; }
+#transcript[data-language="de"] .user-row::before { content:"DU"; }
 #active-chat-marker { display:none; }
 #workspace-error { flex:0 0 auto; border-color:#a53131; }
 #workspace-tabs { flex:1 1 0; min-height:0; display:flex; flex-direction:column; }
@@ -59,13 +59,17 @@ html[lang="de"] #transcript .user-row::before { content:"DU"; }
 #transcript .message-wrap { border:0; padding:0; }
 #transcript .message-row { display:block; border-top:1px solid var(--rag-border) !important; padding:16px 0 12px; }
 #transcript .user-row::before { content:"YOU"; }
+html[lang="de"] #transcript .user-row::before { content:"DU"; }
 #transcript .bot-row::before { content:"LOCAL RAG"; }
 #transcript .message-row::before { display:block; color:var(--rag-muted); font-size:12px; font-weight:650; letter-spacing:.08em; margin-bottom:8px; }
 #transcript .message p { line-height:1.65; }
 #transcript pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:13px; background:var(--rag-alternative); border-radius:5px; padding:12px; }
 #transcript details { margin:12px 0; font-size:13px; color:var(--rag-muted); }
 #transcript summary { cursor:pointer; min-height:32px; }
-#transcript button[aria-label="Clear"], #transcript button[aria-label="Scroll down"] { display:none; }
+#transcript button[aria-label="Clear"], #transcript button[aria-label="Clear chat"],
+#transcript button[aria-label="Chat leeren"], #transcript button[aria-label="Leeren"],
+#transcript button[aria-label="Scroll down"] { display:none; }
+.library-section-help { color:var(--rag-muted); font-size:14px; }
 #conversation-rail { background:var(--rag-alternative); border-color:var(--rag-border); }
 #conversation-rail .form, #conversation-list .wrap { background:transparent; border:0; }
 #conversation-list { border:0; background:transparent; max-height:calc(100dvh - 260px); overflow:auto; }
@@ -111,13 +115,13 @@ html[lang="de"] #transcript .user-row::before { content:"DU"; }
 #composer textarea, #composer textarea:focus { outline:none !important; box-shadow:none !important; border:0 !important; background:transparent; }
 #composer .input-row { flex-wrap:wrap; gap:8px; }
 #composer .textarea-wrapper { order:-1; flex-basis:100%; min-width:0; }
-#composer [data-testid="upload-button"] { position:absolute; bottom:0; left:88px; margin:0; }
+#composer [data-testid="upload-button"] { position:absolute; bottom:0; left:132px; margin:0; }
 #composer [data-testid="upload-button"], #composer .submit-button { width:40px; height:40px; }
 #composer [data-testid="upload-button"] { color:var(--rag-text); background:transparent; border:0; border-radius:var(--button-small-radius); }
 #composer [data-testid="upload-button"] svg { display:none; }
 #composer [data-testid="upload-button"]::after { content:""; display:block; width:22px; height:22px; background:currentColor; mask:center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round'%3E%3Cpath d='M12 5v14M5 12h14'/%3E%3C/svg%3E"); }
 #composer .submit-button { margin-left:auto; }
-#composer-actions { position:absolute; bottom:24px; left:12px; width:84px; gap:4px; z-index:2; }
+#composer-actions { position:absolute; bottom:24px; left:12px; width:128px; gap:4px; z-index:2; }
 #composer-actions .icon-button { display:grid; place-items:center; width:40px; min-width:40px; height:40px; min-height:40px; font-size:0; padding:8px; border:0; background:transparent; box-shadow:none; }
 #composer-actions .icon-button img { width:22px; height:22px; margin:0; }
 #composer-actions #composer-library.primary { background:var(--rag-alternative); border:1px solid var(--rag-accent); }

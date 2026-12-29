@@ -16,8 +16,8 @@
   let mode = "system";
   let language = "en";
   const labels = {
-    en: {Light:"Light", Dark:"Dark", System:"System", jump:"Jump to latest message", send:"Send message (Enter)", keys:"Enter to send. Shift+Enter for a new line."},
-    de: {Light:"Hell", Dark:"Dunkel", System:"System", jump:"Zur neuesten Nachricht springen", send:"Nachricht senden (Enter)", keys:"Enter zum Senden. Shift+Enter für einen Zeilenumbruch."}
+    en: {Light:"Light", Dark:"Dark", System:"System", jump:"Jump to latest message", send:"Send message (Enter)", keys:"Enter to send. Shift+Enter for a new line.", clear:"Clear the displayed messages. Saved chats remain available in the conversation list."},
+    de: {Light:"Hell", Dark:"Dunkel", System:"System", jump:"Zur neuesten Nachricht springen", send:"Nachricht senden (Enter)", keys:"Enter zum Senden. Shift+Enter für einen Zeilenumbruch.", clear:"Leert die angezeigten Nachrichten. Gespeicherte Chats bleiben in der Gesprächsliste verfügbar."}
   };
   try { mode = localStorage.getItem("localrag-appearance") || "system"; } catch { /* Storage may be unavailable. */ }
   if (!["light", "dark", "system"].includes(mode)) mode = "system";
@@ -83,6 +83,8 @@
     const send = document.querySelector('#composer [data-testid="submit-button"]');
     const upload = document.querySelector('#composer [data-testid="upload-button"]');
     for (const control of [send, upload]) control?.setAttribute('aria-disabled', String(locked));
+    const clear = document.getElementById('composer-clear');
+    if (clear && clear.disabled !== locked) clear.disabled = locked;
     document.querySelectorAll('#composer input[type="file"]').forEach(input => {
       const disabled = locked || textarea.disabled;
       if (input.disabled !== disabled) input.disabled = disabled;
@@ -119,6 +121,8 @@
     }
     language = marker?.dataset.language || "en";
     root.lang = language;
+    const transcript = document.getElementById('transcript');
+    if (transcript && transcript.dataset.language !== language) transcript.dataset.language = language;
     const textarea = document.querySelector('#composer textarea');
     if (textarea) textarea.setAttribute('aria-description', labels[language].keys);
     const send = document.querySelector('#composer [data-testid="submit-button"]');
@@ -152,11 +156,26 @@
       button.setAttribute("aria-label", button.textContent.trim());
       button.title = button.textContent.trim();
     });
+    const clear = document.getElementById('composer-clear');
+    if (clear) clear.title = labels[language].clear;
+    Object.entries(JSON.parse(marker?.dataset.libraryHelp || '{}')).forEach(([id, text]) => {
+      const section = document.getElementById(id);
+      if (!section) return;
+      const help = document.getElementById(`${id}-help`);
+      const heading = section.querySelector('.label-wrap');
+      if (heading) {
+        const open = heading.classList.contains('open');
+        heading.title = open ? '' : text;
+        if (heading.getAttribute('aria-expanded') !== String(open)) heading.setAttribute('aria-expanded', String(open));
+        if (help?.id) heading.setAttribute('aria-describedby', help.id);
+      }
+    });
     syncSubmission(marker);
     appearance();
   }
   function schedule() { if (!frame) frame = requestAnimationFrame(sync); }
   function click(event) {
+    if (event.target.closest('.library-section .label-wrap')) schedule();
     if (!event.target.closest('.chat-menu')) document.querySelectorAll('.chat-menu[open]').forEach(menu => menu.removeAttribute('open'));
     if (event.target.closest("#jump-to-latest")) {
       const scrolling = scrollRoot();
@@ -230,7 +249,7 @@
     }
     schedule();
   });
-  observer.observe(document.body, {childList:true, subtree:true, characterData:true, attributes:true, attributeFilter:['disabled','hidden']});
+  observer.observe(document.body, {childList:true, subtree:true, characterData:true, attributes:true, attributeFilter:['disabled','hidden','aria-expanded']});
   document.addEventListener("scroll", schedule, {capture:true, passive:true});
   document.addEventListener("click", click);
   document.addEventListener("keydown", keys);

@@ -1,5 +1,6 @@
 """Native Gradio components for the local conversation and document workspace."""
 
+import json
 from collections.abc import Callable, Iterator
 from html import escape
 from pathlib import Path
@@ -10,6 +11,7 @@ import gradio as gr
 from api_client import BackendError
 from chat_tools import build_chat_tools
 from configuration import upload_size_label
+from guidance import APPEARANCE_HELP, LIBRARY_HELP, LIBRARY_SECTION_IDS, TEMPERATURE_HELP
 from identity import server_mode
 from localization import GERMAN, translate
 from navigation import RAIL_JS, chat_navigation
@@ -223,6 +225,14 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                             elem_id="composer-library",
                             elem_classes="icon-button",
                         )
+                        clear_chat = gr.Button(
+                            "Clear chat",
+                            icon=ASSETS / "trash.svg",
+                            min_width=40,
+                            scale=0,
+                            elem_id="composer-clear",
+                            elem_classes="icon-button",
+                        )
                     # Register both states on the live component before callback updates.
                     library_icons = {
                         False: library.icon,
@@ -249,7 +259,17 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                 upload = gr.Button("Add to library", variant="primary")
                 library_hint = gr.Markdown(elem_id="library-upload-hint")
                 library_statistics = gr.Markdown(elem_id="library-statistics")
-                with gr.Accordion("Metadata filters", open=False):
+                with gr.Accordion(
+                    "Metadata filters",
+                    open=False,
+                    elem_id="library-filters",
+                    elem_classes="library-section",
+                ):
+                    gr.Markdown(
+                        LIBRARY_HELP["filters"],
+                        elem_id="library-filters-help",
+                        elem_classes="library-section-help",
+                    )
                     with gr.Row():
                         filter_type = gr.Dropdown(
                             label="File type",
@@ -289,7 +309,14 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                         filter_max = gr.Number(label="Maximum size (KiB)", value=None, minimum=0)
                     apply_filters = gr.Button("Apply filters", elem_id="apply-document-filters")
                     reset_filters = gr.Button("Reset filters")
-                with gr.Accordion("Knowledge bases", open=True, elem_id="kb-panel"):
+                with gr.Accordion(
+                    "Knowledge bases", open=True, elem_id="kb-panel", elem_classes="library-section"
+                ):
+                    gr.Markdown(
+                        LIBRARY_HELP["knowledge_bases"],
+                        elem_id="kb-panel-help",
+                        elem_classes="library-section-help",
+                    )
                     kb_filter = gr.Dropdown(
                         label="Filter by knowledge base",
                         choices=[],
@@ -336,8 +363,16 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                 )
                 document_selection = gr.Textbox(label="Selected document", interactive=False)
                 with gr.Accordion(
-                    "Document metadata", open=False, elem_id="document-metadata-panel"
+                    "Document metadata",
+                    open=False,
+                    elem_id="document-metadata-panel",
+                    elem_classes="library-section",
                 ):
+                    gr.Markdown(
+                        LIBRARY_HELP["metadata"],
+                        elem_id="document-metadata-panel-help",
+                        elem_classes="library-section-help",
+                    )
                     document_metadata = gr.Dataframe(
                         headers=["Property", "Value"],
                         datatype=["str", "str"],
@@ -368,7 +403,17 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                     label="Delete the selected original and its index"
                 )
                 delete_document = gr.Button("Delete document", size="sm")
-                with gr.Accordion("Document preview", open=False, elem_id="doc-preview-panel"):
+                with gr.Accordion(
+                    "Document preview",
+                    open=False,
+                    elem_id="doc-preview-panel",
+                    elem_classes="library-section",
+                ):
+                    gr.Markdown(
+                        LIBRARY_HELP["preview"],
+                        elem_id="doc-preview-panel-help",
+                        elem_classes="library-section-help",
+                    )
                     preview_btn = gr.Button("Show document preview", size="sm")
                     chunks_btn = gr.Button("Show indexed chunks", size="sm")
                     preview_text = gr.Textbox(
@@ -377,7 +422,17 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                         interactive=False,
                         elem_id="doc-preview-text",
                     )
-                with gr.Accordion("Search library", open=False):
+                with gr.Accordion(
+                    "Search library",
+                    open=False,
+                    elem_id="library-search",
+                    elem_classes="library-section",
+                ):
+                    gr.Markdown(
+                        LIBRARY_HELP["search"],
+                        elem_id="library-search-help",
+                        elem_classes="library-section-help",
+                    )
                     query = gr.Textbox(label="Question or search terms", max_length=8000)
                     search = gr.Button("Find excerpts")
                     search_results = gr.HTML()
@@ -387,14 +442,20 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                 gr.Markdown(
                     "# Settings\nEach saved chat keeps its own model, document scope and generation settings."
                 )
-                gr.Markdown(
-                    "## Appearance\nUse Light, Dark or System at the top of the workspace. The browser remembers this choice."
-                )
+                gr.Markdown(APPEARANCE_HELP, elem_id="appearance-help")
                 show_sources = gr.Checkbox(label="Show source excerpts", value=True)
                 gr.Markdown("## New chat defaults")
                 default_model = gr.Dropdown(label="Chat model", choices=[], interactive=True)
                 default_top_k = gr.Slider(1, 20, step=1, value=5, label="Maximum source excerpts")
-                default_temperature = gr.Slider(0, 1, step=0.05, value=0.2, label="Temperature")
+                default_temperature = gr.Slider(
+                    0,
+                    1,
+                    step=0.05,
+                    value=0.2,
+                    label="Temperature",
+                    info=TEMPERATURE_HELP,
+                    elem_id="default-temperature",
+                )
                 save_defaults = gr.Button("Save defaults")
                 gr.Markdown(
                     "These defaults and reading preferences apply to this browser session. The embedding model is managed by the backend to keep the document index compatible."
@@ -481,7 +542,15 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
             chat_model = gr.Dropdown(label="Chat model", choices=[], interactive=True)
             chat_name = gr.Textbox(label="Chat name", max_length=120)
             top_k = gr.Slider(1, 20, step=1, value=5, label="Maximum source excerpts")
-            temperature = gr.Slider(0, 1, step=0.05, value=0.2, label="Temperature")
+            temperature = gr.Slider(
+                0,
+                1,
+                step=0.05,
+                value=0.2,
+                label="Temperature",
+                info=TEMPERATURE_HELP,
+                elem_id="chat-temperature",
+            )
             chat_kb_selector = gr.CheckboxGroup(
                 label="Knowledge bases to search",
                 choices=[],
@@ -528,12 +597,19 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
         localized: dict[Any, dict[str, Any]] = {}
         for component in list(demo.blocks.values()):
             fields: dict[str, Any] = {}
-            for attribute in ("label", "placeholder", "value", "headers"):
+            for attribute in ("label", "placeholder", "value", "headers", "info", "choices"):
                 if attribute == "value" and not isinstance(
                     component, (gr.Button, gr.Markdown, gr.HTML)
                 ):
                     continue
                 value = getattr(component, attribute, None)
+                if attribute == "choices":
+                    if isinstance(value, list) and any(
+                        isinstance(choice, (list, tuple)) and choice[0] in GERMAN
+                        for choice in value
+                    ):
+                        fields[attribute] = value
+                    continue
                 if (isinstance(value, str) and value in GERMAN) or (
                     attribute == "headers" and isinstance(value, list)
                 ):
@@ -545,7 +621,9 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
             updates = {}
             for component, fields in localized.items():
                 properties: dict[str, Any] = {
-                    key: [translate(item, session.language) for item in value]
+                    key: [(translate(label, session.language), code) for label, code in value]
+                    if key == "choices"
+                    else [translate(item, session.language) for item in value]
                     if isinstance(value, list)
                     else translate(value, session.language)
                     for key, value in fields.items()
@@ -607,6 +685,17 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                 + escape(session.active_id or "", quote=True)
                 + '" data-language="'
                 + session.language
+                + '" data-library-help="'
+                + escape(
+                    json.dumps(
+                        {
+                            key: tr(LIBRARY_HELP[help_key])
+                            for key, help_key in LIBRARY_SECTION_IDS.items()
+                        },
+                        ensure_ascii=False,
+                    ),
+                    quote=True,
+                )
                 + '" data-message-count="'
                 + str(len(conversation.get("messages", [])))
                 + '" data-pending-submission="'
@@ -673,7 +762,7 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
             )
             dynamic[filter_type] = gr.update(
                 choices=[
-                    ("All types", ""),
+                    (tr("All types"), ""),
                     *[
                         (value, value)
                         for value in sorted(
@@ -684,7 +773,7 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
             )
             dynamic[filter_source] = gr.update(
                 choices=[
-                    ("All sources", ""),
+                    (tr("All sources"), ""),
                     *[(item["name"], item["source_id"]) for item in session.sources],
                 ]
             )
@@ -727,7 +816,12 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
             ]
             dynamic[document_metadata] = (
                 [
-                    [tr(label), str(selected.get(key) if selected.get(key) is not None else "—")]
+                    [
+                        tr(label),
+                        tr(str(selected.get(key)))
+                        if key == "stage"
+                        else str(selected.get(key) if selected.get(key) is not None else "—"),
+                    ]
                     for label, key in fields
                 ]
                 if selected
@@ -770,7 +864,7 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                 variant="secondary" if session.selected_source else "primary"
             )
             kb_choices = [(kb["name"], kb["knowledge_base_id"]) for kb in session.kbs]
-            filter_choices = [("All knowledge bases", "")] + kb_choices
+            filter_choices = [(tr("All knowledge bases"), "")] + kb_choices
             conv_kb_ids: list[str] = (
                 [str(k) for k in conversation.get("knowledge_base_ids", [])] if conversation else []
             )
@@ -1158,6 +1252,7 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
         def clear_metadata_filters(session):
             session.metadata_filters = {}
             session.selected_document = None
+            session.error = ""
             return {
                 **render(session),
                 filter_type: "",
@@ -1475,6 +1570,14 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
             submit, inputs=[state, composer], trigger_mode="once", **generation_options
         )
         stop_generating.click(None, cancels=[submit_event], api_visibility="private")
+        clear_chat.click(
+            fn=None,
+            inputs=[],
+            outputs=[chat],
+            js="() => [[]]",
+            queue=False,
+            api_visibility="private",
+        )
         settings.click(open_settings, inputs=[state, composer], **options)
         close.click(
             lambda: gr.update(visible=False),
@@ -1738,18 +1841,23 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
         def do_sync(session: Session) -> dict[Any, Any]:
             sid = session.selected_source
             if not sid:
-                return {state: session, sync_result: "Select a source first."}
+                return {
+                    state: session,
+                    sync_result: translate("Select a source first.", session.language),
+                }
             session.error = ""
             try:
                 event = controller.sync_source(session, sid)
-                msg = (
-                    f"Sync completed: {event.get('added', 0)} added, "
-                    f"{event.get('changed', 0)} changed, "
-                    f"{event.get('deleted', 0)} deleted, "
-                    f"{event.get('skipped', 0)} skipped."
+                msg = translate(
+                    "Sync completed: {added} added, {changed} changed, {deleted} deleted, {skipped} skipped.",
+                    session.language,
+                ).format(
+                    **{key: event.get(key, 0) for key in ("added", "changed", "deleted", "skipped")}
                 )
                 if event.get("failed", 0):
-                    msg += f" {event['failed']} failed."
+                    msg += translate(" {failed} failed.", session.language).format(
+                        failed=event["failed"]
+                    )
                 result = render(session)
                 result[sync_result] = msg
                 result[source_history] = history_rows(session, sid)
