@@ -1,6 +1,7 @@
 """Opt-in browser checks against an isolated in-memory backend, never user chats."""
 
 import importlib
+import json
 import os
 import socket
 import threading
@@ -387,6 +388,173 @@ def isolated_ui() -> Iterator[tuple[str, BackendDouble]]:
             finally:
                 server.should_exit = True
                 thread.join(timeout=15)
+
+
+def test_assistant_application_regeneration_and_json_export(
+    isolated_ui: tuple[str, BackendDouble],
+) -> None:
+    """Use native controls and actual download routing with isolated synthetic chats."""
+    url, backend = isolated_ui
+    backend.chats.clear()
+    backend.documents.clear()
+    backend.saved_profiles = {"assistants": {}, "prompts": {}}
+    original = backend.create("chat:test", 5, 0.2)["conversation_id"]
+    backend.send(original, "When is the release?", "question-1")
+    other = backend.create("chat:test", 5, 0.2)["conversation_id"]
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(locale="en-GB")
+        page.set_default_timeout(10000)
+        try:
+            page.goto(url + "?chat=" + original)
+            expect(page.locator('#active-chat-marker [data-ready="true"]')).to_be_attached()
+            page.get_by_role("tab", name="Assistants & tools", exact=True).click()
+            page.locator("#assistant-name textarea").fill("Research profile")
+            page.locator("#assistant-prompt textarea").fill("Answer concisely in German.")
+            page.locator("#save-assistant").click()
+            expect(page.locator("#tools-notice textarea")).to_have_value("Saved.")
+            assert len(backend.saved_profiles["assistants"]) == 1
+            page.locator("#apply-assistant").click()
+            expect(page.locator("#tools-notice textarea")).to_have_value("Saved.")
+            expect(
+                page.locator('#active-chat-marker [data-active-chat="' + original + '"]')
+            ).to_be_attached()
+            # Wait for the applied values to propagate through the serialized callback.
+            page.get_by_text("Current chat preferences", exact=True).click()
+            expect(page.get_by_label("System prompt", exact=True).last).to_have_value(
+                "Answer concisely in German."
+            )
+            assert backend.chats[other].get("system_prompt", "") == ""
+            page.get_by_text("Chat branches and export", exact=True).click()
+            page.locator("#regenerate-chat").click()
+            expect(page.locator('#active-chat-marker [data-message-count="2"]')).to_be_attached()
+            expect(
+                page.locator('#active-chat-marker [data-active-chat="' + original + '"]')
+            ).not_to_be_attached()
+            assert len(backend.chats) == 3
+            assert backend.chats[original]["messages"][0]["content"] == "When is the release?"
+            page.get_by_label("JSON", exact=True).check()
+            page.locator("#export-chat").click()
+            link = page.locator("#chat-export a").first
+            expect(link).to_be_visible()
+            exported = page.request.get(link.get_attribute("href"))
+            assert exported.ok
+            assert exported.json()["system_prompt"] == "Answer concisely in German."
+            page.locator("#language").get_by_label("Deutsch", exact=True).check()
+            expect(
+                page.get_by_role("tab", name="Assistenten & Werkzeuge", exact=True)
+            ).to_be_visible()
+            expect(page.locator("#export-chat")).to_have_text("Chat exportieren")
+        finally:
+            browser.close()
+
+
+def test_prompt_applied_to_new_chat_preserves_draft_and_analysis_scope(
+    isolated_ui: tuple[str, BackendDouble],
+) -> None:
+    url, backend = isolated_ui
+    backend.chats.clear()
+    backend.documents.clear()
+    backend.saved_profiles = {"assistants": {}, "prompts": {}}
+    backend.save_profile(
+        "prompts", {"name": "Careful reader", "description": "", "content": "Use short sentences."}
+    )
+    document = {
+        "document_id": "library-doc",
+        "filename": "Synthetic plan.txt",
+        "status": "indexed",
+        "size_bytes": 32,
+        "chunk_count": 1,
+    }
+    result = {
+        "answer": '{"documents": [{"filename": "Synthetic plan.txt", "findings": "Friday"}]}',
+        "sources": [],
+    }
+    with (
+        patch.object(BackendClient, "documents", return_value=[document]),
+        patch.object(BackendClient, "analyse_documents", return_value=result) as analysis_call,
+        sync_playwright() as playwright,
+    ):
+        browser = playwright.chromium.launch()
+        page = browser.new_page(locale="en-GB")
+        try:
+            page.goto(url)
+            expect(page.locator('#active-chat-marker [data-ready="true"]')).to_be_attached()
+            page.locator("#composer textarea").fill("Keep this unsent question")
+            page.get_by_role("tab", name="Assistants & tools", exact=True).click()
+            page.get_by_text("Prompt templates", exact=True).click()
+            expect(page.locator("#tools-notice textarea")).to_have_value("Tools ready.")
+            prompt_selector = page.locator("#prompt-selector").get_by_role("combobox")
+            prompt_selector.fill("Careful reader")
+            prompt_selector.press("ArrowDown")
+            prompt_selector.press("Enter")
+            page.get_by_role("button", name="Apply prompt to chat", exact=True).click()
+            expect(page.locator('#active-chat-marker [data-active-chat=""]')).not_to_be_attached()
+            assert next(iter(backend.chats.values()))["system_prompt"] == "Use short sentences."
+            page.get_by_text("Document analysis", exact=True).click()
+            page.get_by_label("Synthetic plan.txt", exact=True).check()
+            page.locator("#analyse-documents").click()
+            expect(page.locator("#analysis-result textarea")).to_have_value(
+                result["answer"] + "\n\n[]"
+            )
+            assert analysis_call.call_args.kwargs["document_ids"] == ["library-doc"]
+            assert analysis_call.call_args.kwargs["conversation_id"] in backend.chats
+            page.get_by_role("tab", name="Chats", exact=True).click()
+            expect(page.locator("#composer textarea")).to_have_value("Keep this unsent question")
+        finally:
+            browser.close()
+
+
+def test_model_comparison_keeps_transcript_and_search_finds_message_content(
+    isolated_ui: tuple[str, BackendDouble],
+) -> None:
+    url, backend = isolated_ui
+    backend.chats.clear()
+    backend.documents.clear()
+    original = backend.create("chat:test", 5, 0.2)["conversation_id"]
+    backend.send(original, "Find the release date", "request-id")
+    backend.update(original, title="Planning")
+    original_messages = list(backend.chats[original]["messages"])
+    models = {
+        "models": ["chat:test", "chat:other"],
+        "default_model": "chat:test",
+        "defaults": {"top_k": 5, "temperature": 0.2, "max_upload_bytes": 20971520},
+    }
+    comparison = {
+        "chat:test": {"answer": "First answer", "sources": []},
+        "chat:other": {"answer": "Second answer", "sources": []},
+    }
+    with (
+        patch.object(BackendClient, "models", return_value=models),
+        patch.object(BackendClient, "compare_models", return_value=comparison) as compare_call,
+        sync_playwright() as playwright,
+    ):
+        browser = playwright.chromium.launch()
+        page = browser.new_page(locale="en-GB")
+        try:
+            page.goto(url + "?chat=" + original)
+            expect(page.locator('#active-chat-marker [data-ready="true"]')).to_be_attached()
+            page.get_by_role("tab", name="Assistants & tools", exact=True).click()
+            expect(page.locator("#tools-notice textarea")).to_have_value("Tools ready.")
+            page.get_by_text("Compare local models", exact=True).click()
+            page.get_by_label("Comparison question", exact=True).fill("Explain the release")
+            page.get_by_role("button", name="Compare models", exact=True).click()
+            expect(page.get_by_label("Model answers and sources", exact=True)).to_have_value(
+                json.dumps(comparison, indent=2, ensure_ascii=False)
+            )
+            assert compare_call.call_args.args == (
+                original,
+                "Explain the release",
+                ["chat:test", "chat:other"],
+            )
+            assert backend.chats[original]["messages"] == original_messages
+            rail = page.locator("#conversation-rail")
+            if not rail.evaluate("element => element.classList.contains('open')"):
+                rail.locator(".toggle-button").click()
+            page.locator("#find-chat textarea").fill("Friday")
+            expect(page.locator("#conversation-list button.chat-select")).to_have_text("Planning")
+        finally:
+            browser.close()
 
 
 @pytest.mark.parametrize(
