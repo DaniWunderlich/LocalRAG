@@ -7,12 +7,18 @@ from datetime import UTC, datetime
 from rag.config import Settings
 from rag.errors import AppError
 from rag.ingestion.indexer import index_document
+from rag.instance import InstanceLock
 from rag.providers.ollama import OllamaClient
 from rag.providers.qdrant import QdrantProvider
 from rag.storage.documents import DocumentRegistry, atomic_write
 
 
 async def rebuild(settings: Settings, target_collection: str, embedding_model: str) -> int:
+    with InstanceLock(settings.document_storage_path):
+        return await _rebuild(settings, target_collection, embedding_model)
+
+
+async def _rebuild(settings: Settings, target_collection: str, embedding_model: str) -> int:
     """Retain the old collection and commit staged metadata only after full success."""
     if target_collection == settings.qdrant_collection:
         raise AppError(
@@ -27,7 +33,11 @@ async def rebuild(settings: Settings, target_collection: str, embedding_model: s
     )
     registry = DocumentRegistry(settings.document_storage_path)
     ollama = OllamaClient(str(settings.ollama_base_url), settings.ollama_timeout_seconds)
-    qdrant = QdrantProvider(str(settings.qdrant_url), target_collection)
+    qdrant = QdrantProvider(
+        str(settings.qdrant_url),
+        target_collection,
+        api_key=settings.qdrant_api_key.get_secret_value() or None,
+    )
     staging_path = registry.path / "registry.reindex.json"
     try:
         if await qdrant.exists():

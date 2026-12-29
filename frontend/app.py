@@ -13,6 +13,7 @@ import gradio as gr
 from fastapi import FastAPI
 
 from configuration import upload_limit
+from identity import server_mode
 from ui import ROOT, create_workspace, reading_theme
 
 
@@ -25,10 +26,17 @@ def create_app() -> FastAPI:
         """Keep UI liveness independent of backend and model availability."""
         return {"status": "alive"}
 
+    demo = create_workspace()
+    auth_dependency = None
+    if server_mode():
+        from authentication import configure_auth
+
+        auth_dependency = configure_auth(app, demo)
     app = gr.mount_gradio_app(
         app,
-        create_workspace(),
+        demo,
         path="/",
+        auth_dependency=auth_dependency,
         server_port=7860,
         theme=reading_theme(),
         css_paths=ROOT / "styles.css",

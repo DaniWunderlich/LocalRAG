@@ -27,6 +27,8 @@ class KnowledgeService:
         shared = set(self.services.settings.knowledge_service_kb_ids)
         existing = {kb.knowledge_base_id for kb in self.services.kb_store.list()}
         allowed = shared & existing
+        if self.services.principal and self.services.principal.kind == "user":
+            allowed = existing
         if requested is None:
             return allowed
         if not set(requested).issubset(allowed):
@@ -175,6 +177,7 @@ class KnowledgeService:
         # idempotent; use the existing retry flow for failed/cancelled documents.
         meta = self.metadata(document_id)
         if meta.status in {"failed", "cancelled"} or (reindex and meta.status == "indexed"):
+            self.services.require_write(self.services.registry, document_id)
             bundle = self.services
             await bundle.queue.enqueue(
                 document_id,

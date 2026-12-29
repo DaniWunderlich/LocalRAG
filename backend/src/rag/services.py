@@ -2,18 +2,24 @@
 
 import asyncio
 import logging
+from copy import copy
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import UUID, uuid4
 
 from fastapi import Request
 
+from rag.accounts import AccountStore, Principal
+from rag.auth_models import UserCreate
 from rag.config import Settings
 from rag.errors import AppError
 from rag.ingestion.queue import IndexQueue
 from rag.models import Assistant, Conversation, KnowledgeBase, PromptTemplate
+from rag.ownership import migrate_ownership
 from rag.providers.ollama import OllamaClient
 from rag.providers.qdrant import QdrantProvider
+from rag.scope import OwnedChats, OwnedDocuments, OwnedStore
 from rag.storage.conversations import ConversationStore
 from rag.storage.documents import DocumentRegistry
 from rag.storage.knowledge_bases import DEFAULT_KB_NAME, KnowledgeBaseStore
@@ -47,6 +53,8 @@ class Services:
     sync_records: SyncRecordStore = field(init=False)
     sync_history: SyncHistoryStore = field(init=False)
     scheduler: SyncScheduler = field(default_factory=SyncScheduler, init=False)
+    accounts: AccountStore | None = field(default=None, init=False)
+    principal: Principal | None = field(default=None, init=False)
     _conv_locks: dict[UUID, asyncio.Lock] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
@@ -67,6 +75,103 @@ class Services:
             self._conv_locks[conversation_id] = asyncio.Lock()
         return self._conv_locks[conversation_id]
 
+    def initialize_auth(self) -> None:
+        database = self.registry.path / "accounts.sqlite3"
+        if not self.settings.auth_enabled:
+            if (
+                database.exists()
+                and not self.settings.allow_local_mode_with_users
+                and AccountStore(database).users()
+            ):
+                raise AppError(
+                    "This installation has user accounts. Enable AUTH_ENABLED or explicitly allow local mode.",
+                    409,
+                    "auth_downgrade_blocked",
+                )
+            return
+        self.accounts = AccountStore(database)
+        if not self.accounts.users():
+            try:
+                admin = self.accounts.create(
+                    UserCreate(
+                        username=self.settings.auth_admin_username,
+                        password=self.settings.auth_admin_password,
+                        is_admin=True,
+                    )
+                )
+            except ValueError:
+                raise AppError(
+                    "Set an initial administrator username and password (at least 15 characters) before enabling server mode.",
+                    422,
+                    "bootstrap_required",
+                ) from None
+            self.accounts.meta("legacy_owner", str(admin.user_id))
+        migrate_ownership(self.registry.path, self.accounts)
+        self.registry = DocumentRegistry(self.registry.path)
+        self.kb_store = KnowledgeBaseStore(self.registry.path)
+        self.source_store = DocumentSourceStore(self.registry.path)
+
+    def for_principal(self, principal: Principal | None) -> Services:
+        if not self.settings.auth_enabled or (
+            principal is not None and principal.kind == "integration"
+        ):
+            return self
+        if principal is None:
+            raise AppError("Authentication is required.", 401, "unauthorized")
+        view = copy(self)
+        view.principal = principal
+        view.kb_store = OwnedStore(self.kb_store, principal, "knowledge_base_id", shared=True)
+        view.registry = OwnedDocuments(self.registry, principal, view.kb_store)
+        view.chats = OwnedChats(self.chats, principal, "conversation_id")
+        view.assistants = OwnedStore(self.assistants, principal, "profile_id")
+        view.prompts = OwnedStore(self.prompts, principal, "profile_id")
+        view.source_store = OwnedStore(self.source_store, principal, "source_id")
+        return view
+
+    def for_owner(self, owner_id: UUID) -> Services:
+        if not self.settings.auth_enabled:
+            return self
+        user = self.accounts.user(owner_id) if self.accounts else None
+        if not user or not user.enabled:
+            raise AppError("Source owner is disabled or missing.", 403, "owner_disabled")
+        return self.for_principal(Principal("user", user.user_id, user.is_admin))
+
+    def require_write(self, store: object, key: UUID) -> None:
+        if hasattr(store, "require_write"):
+            store.require_write(key)
+
+    def authorize_source_path(self, path: Path) -> None:
+        if not self.settings.auth_enabled:
+            return
+        resolved, storage = path.resolve(), self.registry.path.resolve()
+        if resolved.is_relative_to(storage) or storage.is_relative_to(resolved):
+            raise AppError(
+                "Internal application storage cannot be a document source.",
+                403,
+                "source_path_forbidden",
+            )
+        if self.principal and self.principal.kind == "operator":
+            return
+        user = (
+            self.accounts.user(self.principal.user_id) if self.accounts and self.principal else None
+        )
+        if not user or not any(
+            resolved.is_relative_to(Path(root).resolve())
+            for root in user.source_roots
+            if Path(root).is_absolute()
+        ):
+            raise AppError(
+                "This source path is not assigned to your account.", 403, "source_path_forbidden"
+            )
+
+    def ensure_visible_sources(self, sources: list) -> None:
+        if self.settings.auth_enabled and any(
+            self.registry.get(source.document_id) is None for source in sources
+        ):
+            raise AppError(
+                "Document access changed during generation. Retry.", 409, "access_changed"
+            )
+
     def release_conversation_lock(self, conversation_id: UUID) -> None:
         """Discard a conversation's lock after the conversation is deleted."""
         self._conv_locks.pop(conversation_id, None)
@@ -83,11 +188,17 @@ class Services:
             and bool(set(kb_ids) & set(meta.knowledge_base_ids))
         }
 
-    def _ensure_default_kb(self) -> KnowledgeBase:
+    def _ensure_default_kb(self, *, owner_id: UUID | None = None) -> KnowledgeBase:
         """Create the Default Library KB if it does not exist yet."""
         kbs = self.kb_store.list()
-        if kbs:
-            return kbs[0]
+        owner = owner_id or (
+            self.principal.user_id
+            if self.principal
+            else (UUID(self.accounts.meta("legacy_owner")) if self.accounts else None)
+        )
+        owned = [kb for kb in kbs if kb.owner_id == owner]
+        if owned:
+            return owned[0]
         now = datetime.now(UTC)
         default_kb = KnowledgeBase(
             knowledge_base_id=uuid4(),
@@ -95,6 +206,7 @@ class Services:
             description="Automatically created from the existing document library.",
             created_at=now,
             updated_at=now,
+            owner_id=owner,
         )
         self.kb_store.save(default_kb)
         logger.info("default_kb_created", extra={"kb_id": str(default_kb.knowledge_base_id)})
@@ -105,8 +217,11 @@ class Services:
         migrated = 0
         for meta in self.registry.list():
             if meta.in_library and not meta.knowledge_base_ids:
+                kb = default_kb
+                if self.settings.auth_enabled and meta.owner_id != default_kb.owner_id:
+                    kb = self._ensure_default_kb(owner_id=meta.owner_id)
                 self.registry.save(
-                    meta.model_copy(update={"knowledge_base_ids": [default_kb.knowledge_base_id]})
+                    meta.model_copy(update={"knowledge_base_ids": [kb.knowledge_base_id]})
                 )
                 migrated += 1
         if migrated:
@@ -210,4 +325,6 @@ class Services:
 def get_services(request: Request) -> Services:
     """Resolve the application bundle through a replaceable FastAPI dependency."""
     services: Services = request.app.state.services
-    return services
+    if request.url.path.startswith("/health/"):
+        return services
+    return services.for_principal(getattr(request.state, "principal", None))

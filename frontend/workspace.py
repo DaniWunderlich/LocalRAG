@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from api_client import BackendClient, BackendError
 from configuration import upload_limit
+from identity import server_mode
 from localization import translate
 
 FILE_TYPES = [
@@ -53,6 +54,8 @@ class Session:
     """Isolated browser-session state; no business records are stored globally."""
 
     active_id: str | None = None
+    auth_user_id: str | None = None
+    preferences_loaded: bool = False
     requested_chat: str | None = None
     conversation: dict[str, Any] | None = None
     summaries: list[dict[str, Any]] = field(default_factory=list)
@@ -79,6 +82,7 @@ class Session:
     kb_filter: str = ""
     selected_document: str | None = None
     selected_kb_id: str | None = None
+    selected_source: str = ""
     selected_attachment: str | None = None
     language: str = "en"
     managed_id: str | None = None
@@ -203,6 +207,12 @@ class Workspace:
         except BackendError as error:
             session.service_notice = str(error)
         session.initialised = True
+        if server_mode() and not getattr(session, "preferences_loaded", False):
+            preferences = self.client.request("GET", "/api/v1/auth/preferences")
+            for key in ("model", "top_k", "temperature", "language", "show_sources"):
+                if preferences.get(key) is not None:
+                    setattr(session, key, preferences[key])
+            session.preferences_loaded = True
         requested = session.requested_chat
         if (
             session.active_id is None

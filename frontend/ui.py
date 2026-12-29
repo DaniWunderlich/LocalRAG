@@ -10,6 +10,7 @@ import gradio as gr
 from api_client import BackendError
 from chat_tools import build_chat_tools
 from configuration import upload_size_label
+from identity import server_mode
 from localization import GERMAN, translate
 from navigation import RAIL_JS, chat_navigation
 from workspace import (
@@ -309,6 +310,8 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                     search = gr.Button("Find excerpts")
                     search_results = gr.HTML()
             with gr.Tab("Settings", id="settings"):
+                if server_mode():
+                    gr.Markdown("[Account, users and sharing](/account) · [Sign out](/logout)")
                 gr.Markdown(
                     "# Settings\nEach saved chat keeps its own model, document scope and generation settings."
                 )
@@ -903,6 +906,23 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
             except BackendError as failure:
                 return {error: gr.Textbox(value=str(failure), visible=True)}
 
+        def save_preferences(session: Session) -> None:
+            if server_mode():
+                try:
+                    controller.client.request(
+                        "PUT",
+                        "/api/v1/auth/preferences",
+                        json={
+                            "model": session.model,
+                            "top_k": session.top_k,
+                            "temperature": session.temperature,
+                            "show_sources": session.show_sources,
+                            "language": session.language,
+                        },
+                    )
+                except BackendError as failure:
+                    session.error = str(failure)
+
         def defaults(
             session: Session, model: str | None, count: float, heat: float, excerpts: bool
         ) -> dict[Any, Any]:
@@ -912,6 +932,7 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                 heat,
                 excerpts,
             )
+            save_preferences(session)
             return render(session)
 
         outputs = [
@@ -1010,6 +1031,7 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
         ) -> dict[Any, Any]:
             session.remember(payload)
             session.language = language if language in {"de", "en"} else "en"
+            save_preferences(session)
             return render(session)
 
         language_control.input(
@@ -1209,13 +1231,11 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
 
         # ── Source callbacks ──────────────────────────────────────────────────
 
-        _selected_source_id: list[str] = [""]  # mutable cell for the selected source ID
-
         def select_source(session: Session, event: gr.SelectData) -> dict[Any, Any]:
             index = event.index[0] if isinstance(event.index, (list, tuple)) else event.index
             if isinstance(index, int) and 0 <= index < len(session.sources):
                 src = session.sources[index]
-                _selected_source_id[0] = src["source_id"]
+                session.selected_source = src["source_id"]
                 return {
                     state: session,
                     source_selection: src["name"],
@@ -1231,7 +1251,7 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
             return result
 
         def do_sync(session: Session) -> dict[Any, Any]:
-            sid = _selected_source_id[0]
+            sid = session.selected_source
             if not sid:
                 return {state: session, sync_result: "Select a source first."}
             session.error = ""
@@ -1255,14 +1275,14 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                 return result
 
         def do_delete_source(session: Session, confirmed: bool) -> dict[Any, Any]:
-            sid = _selected_source_id[0]
+            sid = session.selected_source
             result = perform(
                 session, None, lambda: controller.delete_source(session, sid, confirmed)
             )
             result[delete_source_confirm] = False
             result[sync_result] = ""
             if not session.error:
-                _selected_source_id[0] = ""
+                session.selected_source = ""
                 result[source_selection] = ""
             return result
 

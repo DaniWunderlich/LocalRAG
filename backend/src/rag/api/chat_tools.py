@@ -223,6 +223,8 @@ async def compare_models(
             for model in models
         )
     )
+    for answer in answers:
+        services.ensure_visible_sources(answer.sources)
     return dict(zip(models, answers, strict=True))
 
 
@@ -321,4 +323,5 @@ async def analyse_documents(request: DocumentAnalysis, services: Bundle) -> Chat
                 502,
                 "invalid_analysis_json",
             ) from exc
+    services.ensure_visible_sources(result.sources)
     return result

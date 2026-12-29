@@ -117,7 +117,8 @@ async def index_document(
     document_id: UUID, payload: KnowledgeIndex, request: Request, services: Bundle
 ) -> KnowledgeJob:
     """Trigger/retry indexing; reindex=true also replaces an existing index. Requires write token."""
-    if not accepts_token(
+    user = getattr(request.state, "principal", None)
+    if not (user and user.kind == "user") and not accepts_token(
         request.headers.get("authorization", ""), services.settings.knowledge_service_write_token
     ):
         raise AppError("An indexing write token is required.", 403, "write_token_required")

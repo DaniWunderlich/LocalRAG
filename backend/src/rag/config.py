@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     ollama_embedding_model: str = Field(default="embeddinggemma:300m", min_length=1)
     ollama_timeout_seconds: float = Field(default=180, gt=0)
     qdrant_url: AnyHttpUrl = AnyHttpUrl("http://localhost:6333")
+    qdrant_api_key: SecretStr = Field(default=SecretStr(""), repr=False)
     qdrant_collection: str = Field(default="rag_documents", pattern=r"^[A-Za-z0-9_-]+$")
     rag_chunk_size: int = Field(default=600, ge=16, le=8192)
     rag_chunk_overlap: int = Field(default=80, ge=0)
@@ -40,6 +41,11 @@ class Settings(BaseSettings):
     rag_min_score: float = Field(default=0.0, ge=0.0, le=1.0)
     rag_reranker: str = Field(default="none", pattern=r"^(none|bm25)$")
     knowledge_service_enabled: bool = False
+    auth_enabled: bool = False
+    auth_admin_username: str = "admin"
+    auth_admin_password: SecretStr = Field(default=SecretStr(""), repr=False)
+    auth_session_hours: int = Field(default=12, ge=1, le=168)
+    allow_local_mode_with_users: bool = False
     knowledge_service_token: SecretStr = Field(default=SecretStr(""), repr=False)
     knowledge_service_write_token: SecretStr = Field(default=SecretStr(""), repr=False)
     internal_api_token: SecretStr = Field(default=SecretStr(""), repr=False)
@@ -53,6 +59,19 @@ class Settings(BaseSettings):
         """Reject chunk configurations that cannot make progress."""
         if self.rag_chunk_overlap >= self.rag_chunk_size:
             raise ValueError("RAG_CHUNK_OVERLAP must be smaller than RAG_CHUNK_SIZE.")
+        internal = self.internal_api_token.get_secret_value()
+        if (
+            self.auth_enabled
+            and internal
+            and (
+                not 32 <= len(internal) <= 512
+                or not internal.isascii()
+                or any(char.isspace() for char in internal)
+            )
+        ):
+            raise ValueError(
+                "The optional operator token needs 32-512 ASCII characters without whitespace."
+            )
         if self.knowledge_service_enabled:
             tokens = [
                 self.internal_api_token.get_secret_value(),

@@ -343,6 +343,7 @@ async def send_message(
                 "updated_at": now,
             }
         )
+        services.ensure_visible_sources(result.sources)
         services.chats.save(conversation)
         return conversation
 
@@ -506,6 +507,7 @@ async def stream_message(
                         "updated_at": now,
                     }
                 )
+                services.ensure_visible_sources(answer_sources)
                 services.chats.save(updated)
 
             yield _sse({"type": "done", "conversation": updated.model_dump(mode="json")})

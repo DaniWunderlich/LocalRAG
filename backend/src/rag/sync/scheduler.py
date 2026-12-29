@@ -17,6 +17,7 @@ class SyncScheduler:
 
     _task: asyncio.Task | None = field(default=None, init=False)
     _source_locks: dict[UUID, asyncio.Lock] = field(default_factory=dict, init=False)
+    _sync_tasks: set[asyncio.Task] = field(default_factory=set, init=False)
 
     def source_lock(self, source_id: UUID) -> asyncio.Lock:
         """Return a per-source lock, creating it on first access."""
@@ -36,6 +37,10 @@ class SyncScheduler:
             await asyncio.gather(self._task, return_exceptions=True)
             self._task = None
             logger.info("sync_scheduler_stopped")
+        # Drain complete syncs rather than cancelling an atomic file write that
+        # is still running in a worker thread while the instance lock is released.
+        await asyncio.gather(*self._sync_tasks, return_exceptions=True)
+        self._sync_tasks.clear()
 
     async def trigger(self, source_id: UUID, services: Services) -> None:  # noqa: F821
         """Manually trigger a sync for one source (acquires per-source lock)."""
@@ -43,6 +48,13 @@ class SyncScheduler:
         source = services.source_store.get(source_id)
         if source is None:
             return
+        if services.settings.auth_enabled:
+            from pathlib import Path
+
+            services = services.for_owner(source.owner_id)
+            services.authorize_source_path(Path(source.path))
+            for kb_id in source.knowledge_base_ids:
+                services.require_write(services.kb_store, kb_id)
         async with self.source_lock(source_id):
             event = await sync_source(
                 source,
@@ -80,9 +92,18 @@ class SyncScheduler:
                             minutes=source.sync_interval_minutes
                         )
                     if due and not self.source_lock(source.source_id).locked():
-                        asyncio.create_task(
+                        task = asyncio.create_task(
                             self.trigger(source.source_id, services),
                             name=f"auto-sync-{source.source_id}",
                         )
+                        self._sync_tasks.add(task)
+                        task.add_done_callback(self._sync_finished)
             except Exception as exc:
                 logger.warning("sync_scheduler_error", extra={"error": str(exc)})
+
+    def _sync_finished(self, task: asyncio.Task) -> None:
+        self._sync_tasks.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            logger.warning(
+                "auto_sync_failed", extra={"error_type": type(task.exception()).__name__}
+            )
