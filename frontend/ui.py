@@ -1304,6 +1304,7 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
             stop_generating,
             kb_table,
             kb_selection,
+            kb_new_name,
             kb_filter,
             kb_delete_confirm,
             chat_kb_selector,
