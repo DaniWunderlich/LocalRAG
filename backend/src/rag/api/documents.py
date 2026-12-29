@@ -19,13 +19,19 @@ logger = logging.getLogger(__name__)
 
 @router.post("", response_model=DocumentMeta, status_code=201)
 async def upload_document(services: Bundle, file: Annotated[UploadFile, File()]) -> DocumentMeta:
-    """Index synchronously; identical failed uploads retry their existing record."""
+    """Index synchronously; assign to the default KB; identical uploads reuse existing."""
     try:
         meta = await load_document(file, services.registry, services.settings)
         logger.info(
             "document_uploaded",
             extra={"document_id": str(meta.document_id), "size_bytes": meta.size_bytes},
         )
+        # Assign to the default KB if this document has no KB assignments yet.
+        if not meta.knowledge_base_ids:
+            kbs = services.kb_store.list()
+            if kbs:
+                meta = meta.model_copy(update={"knowledge_base_ids": [kbs[0].knowledge_base_id]})
+                services.registry.save(meta)
         if meta.status == "indexed":
             return meta
         return await index_document(

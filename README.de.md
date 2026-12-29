@@ -14,13 +14,16 @@ Chatte mit deinen Dokumenten, vollständig auf deiner eigenen Infrastruktur. Ein
 Gradio-Oberfläche verbindet FastAPI, Qdrant und deine vorhandene Ollama-Installation.
 Du brauchst kein Konto bei einem Cloud-KI-Anbieter.
 
-Aktueller Release: **v0.4.0** – [Änderungsübersicht](CHANGELOG.md) (auf Englisch).
+Aktueller Release: **v0.5.0** – [Änderungsübersicht](CHANGELOG.md) (auf Englisch).
 
 ## Was du damit machen kannst
 
 - Stelle einem lokalen Sprachmodell allgemeine Fragen oder hänge PDF-, DOCX-,
   TXT- und Markdown-Dateien an, um dokumentbasierte Antworten mit einsehbaren
   Quellenauszügen zu erhalten.
+- Organisiere Bibliotheksdokumente in **Wissensdatenbanken** – erstelle, benenne
+  um und lösche sie im Bibliothek-Tab. Jeder Chat kann eine oder mehrere
+  Wissensdatenbanken durchsuchen.
 - Speichere separate Chats, benenne sie um, ordne sie in Ordner ein und lösche
   sie über das Menü in der Seitenleiste.
 - Nutze private Chat-Anhänge oder beziehe gezielt Dokumente aus der gemeinsamen
@@ -28,10 +31,10 @@ Aktueller Release: **v0.4.0** – [Änderungsübersicht](CHANGELOG.md) (auf Engl
   eines Chats erhalten.
 - Wechsle zwischen Deutsch und Englisch sowie heller, dunkler oder
   systemgesteuerter Darstellung.
-- Sende mit **Enter**, füge mit **Umschalt+Enter** einen Zeilenumbruch ein und
-  schreibe nach dem Absenden direkt im Eingabefeld weiter. Eine Warteanzeige
-  erscheint, während das Modell arbeitet; fehlgeschlagene Fragen bleiben für
-  einen erneuten Versuch erhalten.
+- Sende mit **Enter**, füge mit **Umschalt+Enter** einen Zeilenumbruch ein.
+  Antworten werden Token für Token gestreamt – klicke **Generierung stoppen**,
+  um jederzeit abzubrechen. Fehlgeschlagene Fragen bleiben für einen erneuten
+  Versuch erhalten.
 
 ## Ein Blick in die Anwendung
 
