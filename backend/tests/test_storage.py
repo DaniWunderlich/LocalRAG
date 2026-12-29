@@ -65,7 +65,7 @@ async def test_reindex_failure_preserves_active_registry(
     qdrant = AsyncMock()
     qdrant.exists.return_value = False
     ollama = AsyncMock()
-    monkeypatch.setattr("rag.reindex.QdrantProvider", lambda *args: qdrant)
+    monkeypatch.setattr("rag.reindex.QdrantProvider", lambda *args, **kwargs: qdrant)
     monkeypatch.setattr("rag.reindex.OllamaClient", lambda *args: ollama)
     monkeypatch.setattr("rag.reindex.index_document", AsyncMock(side_effect=AppError("Failed.")))
     settings = Settings(_env_file=None, document_storage_path=tmp_path)
@@ -91,7 +91,7 @@ async def test_successful_reindex_commits_staged_metadata_and_keeps_backup(
     original = registry.registry_path.read_bytes()
     qdrant = AsyncMock()
     qdrant.exists.return_value = False
-    monkeypatch.setattr("rag.reindex.QdrantProvider", lambda *args: qdrant)
+    monkeypatch.setattr("rag.reindex.QdrantProvider", lambda *args, **kwargs: qdrant)
     monkeypatch.setattr("rag.reindex.OllamaClient", lambda *args: AsyncMock())
 
     async def successful_index(
