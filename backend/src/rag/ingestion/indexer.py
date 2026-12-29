@@ -34,6 +34,7 @@ async def index_document(
             pages,
             settings.rag_chunk_size,
             settings.rag_chunk_overlap,
+            settings.chunking_strategy,
         )
         info = await ollama.model_info(settings.ollama_embedding_model, "embedding")
         await qdrant.delete_document(meta.document_id)

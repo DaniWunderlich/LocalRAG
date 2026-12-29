@@ -258,6 +258,10 @@ async def send_message(
         if not conversation.model:
             raise AppError("Choose a local chat model first.", 422, "model_required")
         document_ids = _resolve_document_ids(conversation, services)
+        history = [
+            HistoryMessage(role=item.role, content=item.content)
+            for item in conversation.messages[-12:]
+        ]
         last_questions = [item.content for item in conversation.messages if item.role == "user"][
             -2:
         ]
@@ -270,11 +274,8 @@ async def send_message(
             services.registry,
             services.settings,
             document_ids=document_ids if document_ids else set(),
+            history=history,
         )
-        history = [
-            HistoryMessage(role=item.role, content=item.content)
-            for item in conversation.messages[-12:]
-        ]
         result = await generate_answer(
             request.message,
             sources,
@@ -361,6 +362,10 @@ async def stream_message(
 
             document_ids = _resolve_document_ids(conversation, services)
 
+            history = [
+                HistoryMessage(role=item.role, content=item.content)
+                for item in conversation.messages[-12:]
+            ]
             last_questions = [
                 item.content for item in conversation.messages if item.role == "user"
             ][-2:]
@@ -375,12 +380,8 @@ async def stream_message(
                 services.registry,
                 services.settings,
                 document_ids=document_ids if document_ids else set(),
+                history=history,
             )
-
-            history = [
-                HistoryMessage(role=item.role, content=item.content)
-                for item in conversation.messages[-12:]
-            ]
 
             yield _sse({"type": "status", "status": "generating"})
             token_stream, final_sources = await generate_answer_stream(
