@@ -295,3 +295,61 @@ class BackendClient:
             "DELETE",
             f"/api/v1/knowledge-bases/{knowledge_base_id}/documents/{document_id}",
         )
+
+    # ── Document Sources ─────────────────────────────────────────────────────
+
+    def sources(self) -> list[dict[str, Any]]:
+        """List all document sources."""
+        result: list[dict[str, Any]] = self.request("GET", "/api/v1/sources")
+        return result
+
+    def create_source(
+        self,
+        name: str,
+        path: str,
+        knowledge_base_ids: list[str] | None = None,
+        auto_sync: bool = False,
+        sync_interval_minutes: int = 60,
+        include_patterns: list[str] | None = None,
+        exclude_patterns: list[str] | None = None,
+        on_delete: str = "remove",
+    ) -> dict[str, Any]:
+        """Create a new document source pointing to a local directory."""
+        result: dict[str, Any] = self.request(
+            "POST",
+            "/api/v1/sources",
+            json={
+                "name": name,
+                "path": path,
+                "knowledge_base_ids": knowledge_base_ids or [],
+                "auto_sync": auto_sync,
+                "sync_interval_minutes": sync_interval_minutes,
+                "include_patterns": include_patterns or ["*"],
+                "exclude_patterns": exclude_patterns or [],
+                "on_delete": on_delete,
+            },
+        )
+        return result
+
+    def update_source(self, source_id: str, **fields: Any) -> dict[str, Any]:
+        """Update configuration of a document source."""
+        result: dict[str, Any] = self.request("PATCH", f"/api/v1/sources/{source_id}", json=fields)
+        return result
+
+    def delete_source(self, source_id: str, remove_documents: bool = False) -> None:
+        """Delete a document source."""
+        self.request(
+            "DELETE",
+            f"/api/v1/sources/{source_id}",
+            params={"remove_documents": remove_documents},
+        )
+
+    def sync_source(self, source_id: str) -> dict[str, Any]:
+        """Manually trigger a synchronisation for one source."""
+        result: dict[str, Any] = self.request("POST", f"/api/v1/sources/{source_id}/sync")
+        return result
+
+    def source_history(self, source_id: str) -> list[dict[str, Any]]:
+        """Return the synchronisation history for one source."""
+        result: list[dict[str, Any]] = self.request("GET", f"/api/v1/sources/{source_id}/history")
+        return result

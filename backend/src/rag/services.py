@@ -17,6 +17,8 @@ from rag.providers.qdrant import QdrantProvider
 from rag.storage.conversations import ConversationStore
 from rag.storage.documents import DocumentRegistry
 from rag.storage.knowledge_bases import DEFAULT_KB_NAME, KnowledgeBaseStore
+from rag.storage.sources import DocumentSourceStore, SyncHistoryStore, SyncRecordStore
+from rag.sync.scheduler import SyncScheduler
 
 logger = logging.getLogger(__name__)
 
@@ -38,14 +40,21 @@ class Services:
     queue: IndexQueue = field(default_factory=IndexQueue)
     chats: ConversationStore = field(init=False)
     kb_store: KnowledgeBaseStore = field(init=False)
+    source_store: DocumentSourceStore = field(init=False)
+    sync_records: SyncRecordStore = field(init=False)
+    sync_history: SyncHistoryStore = field(init=False)
+    scheduler: SyncScheduler = field(default_factory=SyncScheduler, init=False)
     _conv_locks: dict[UUID, asyncio.Lock] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
 
     def __post_init__(self) -> None:
-        """Keep chat transcripts and KB records on the configured persistent volume."""
+        """Keep chat transcripts, KB and source records on the configured volume."""
         self.chats = ConversationStore(self.registry.path)
         self.kb_store = KnowledgeBaseStore(self.registry.path)
+        self.source_store = DocumentSourceStore(self.registry.path)
+        self.sync_records = SyncRecordStore(self.registry.path)
+        self.sync_history = SyncHistoryStore(self.registry.path)
 
     def conversation_lock(self, conversation_id: UUID) -> asyncio.Lock:
         """Return the per-conversation lock, creating it on first access."""
@@ -170,26 +179,26 @@ class Services:
         self._migrate_library_documents(default_kb)
 
     async def start_queue_workers(self) -> None:
-        """Start background indexing workers and re-enqueue interrupted jobs."""
+        """Start background indexing workers, re-enqueue interrupted jobs, and start sync scheduler."""
         from rag.ingestion.queue import AsyncIndexQueue  # noqa: PLC0415
 
-        if not isinstance(self.queue, AsyncIndexQueue):
-            return
-        await self.queue.start(
-            self.registry,
-            self.ollama,
-            self.qdrant,
-            self.settings,
-            self.settings.max_indexing_workers,
-        )
-        # Re-enqueue any documents left in queued state from before the restart.
-        for meta in self.registry.list():
-            if meta.status == "queued":
-                await self.queue.enqueue_id(meta.document_id)
-                logger.info("document_requeued", extra={"document_id": str(meta.document_id)})
+        if isinstance(self.queue, AsyncIndexQueue):
+            await self.queue.start(
+                self.registry,
+                self.ollama,
+                self.qdrant,
+                self.settings,
+                self.settings.max_indexing_workers,
+            )
+            for meta in self.registry.list():
+                if meta.status == "queued":
+                    await self.queue.enqueue_id(meta.document_id)
+                    logger.info("document_requeued", extra={"document_id": str(meta.document_id)})
+        await self.scheduler.start(self)
 
     async def stop_queue_workers(self) -> None:
-        """Shut down all background indexing workers cleanly."""
+        """Shut down background indexing workers and sync scheduler."""
+        await self.scheduler.stop()
         await self.queue.stop()
 
 

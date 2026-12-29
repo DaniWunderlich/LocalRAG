@@ -14,7 +14,7 @@ Chat with your documents, entirely on your own infrastructure. A Gradio interfac
 connects FastAPI, Qdrant and your existing Ollama installation. No cloud AI account
 is required.
 
-Current release: **v0.7.0** - [Changelog](CHANGELOG.md).
+Current release: **v0.8.0** - [Changelog](CHANGELOG.md).
 
 ## What you can do
 
@@ -22,6 +22,9 @@ Current release: **v0.7.0** - [Changelog](CHANGELOG.md).
   for document-based answers with inspectable source excerpts.
 - Organise library documents into **Knowledge Bases** – create, rename and delete them from
   the Library tab. Each chat can search one or more specific knowledge bases.
+- **Watch local directories** as document sources – new and changed files are picked up
+  automatically; unchanged content is never re-embedded. Configure include/exclude patterns,
+  auto-sync intervals and deletion behaviour per source.
 - Upload **PDF, DOCX, TXT, Markdown, HTML, CSV, XLSX and PPTX** documents. Indexing
   runs in the background so the app stays responsive; queued and failed documents
   can be retried or cancelled from the Library tab.

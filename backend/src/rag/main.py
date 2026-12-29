@@ -10,7 +10,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from rag.api import chat, conversations, documents, health, knowledge_bases, search
+from rag.api import chat, conversations, documents, health, knowledge_bases, search, sources
 from rag.config import Settings
 from rag.errors import AppError
 from rag.ingestion.queue import AsyncIndexQueue
@@ -79,13 +79,14 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             await bundle.qdrant.close()
             logger.removeHandler(handler)
 
-    app = FastAPI(title="Local RAG", version="0.7.0", lifespan=lifespan)
+    app = FastAPI(title="Local RAG", version="0.8.0", lifespan=lifespan)
     for router in (
         documents.router,
         search.router,
         chat.router,
         conversations.router,
         knowledge_bases.router,
+        sources.router,
         health.router,
     ):
         app.include_router(router)

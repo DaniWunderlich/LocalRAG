@@ -131,6 +131,7 @@ def fake_backend() -> Iterator[BackendDouble]:
         "send_message": backend.send,
         "documents": lambda: [],
         "knowledge_bases": lambda: [],
+        "sources": lambda: [],
         "document_text": lambda doc_id: {
             "document_id": doc_id,
             "filename": "",
