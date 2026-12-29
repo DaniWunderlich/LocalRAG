@@ -322,6 +322,30 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                 gr.Markdown(
                     "These defaults and reading preferences apply to this browser session. The embedding model is managed by the backend to keep the document index compatible."
                 )
+            with gr.Tab("Sources", id="sources"):
+                gr.Markdown(
+                    "# Document sources\nWatch local directories and sync them automatically into the library."
+                )
+                source_table = gr.Dataframe(
+                    headers=["Name", "Path", "Docs", "Auto-sync", "Last sync", "Status"],
+                    datatype=["str", "str", "number", "bool", "str", "str"],
+                    type="array",
+                    interactive=False,
+                    elem_id="source-table",
+                )
+                source_selection = gr.Textbox(label="Selected source", interactive=False)
+                with gr.Row():
+                    sync_now_btn = gr.Button("Sync now", size="sm", variant="primary")
+                    delete_source_confirm = gr.Checkbox(label="Delete this source")
+                    delete_source_btn = gr.Button("Delete source", size="sm", variant="stop")
+                sync_result = gr.Markdown(elem_id="sync-result")
+                gr.Markdown("### Add source")
+                with gr.Row():
+                    source_new_name = gr.Textbox(label="Name", placeholder="My docs", scale=2)
+                    source_new_path = gr.Textbox(
+                        label="Directory path", placeholder="/home/user/docs", scale=4
+                    )
+                    source_add_btn = gr.Button("Add source", size="sm", variant="primary", scale=1)
         with gr.Column(visible=False, elem_id="chat-settings") as settings_panel:
             gr.Markdown("## Chat model and settings", elem_id="chat-settings-title")
             chat_model = gr.Dropdown(label="Chat model", choices=[], interactive=True)
@@ -520,6 +544,18 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                 value=conv_kb_ids,
                 visible=bool(conversation and conversation.get("use_library")),
             )
+            # Sources table
+            dynamic[source_table] = [
+                [
+                    s["name"],
+                    s["path"],
+                    s.get("document_count", 0),
+                    s.get("auto_sync", False),
+                    (s.get("last_synced_at") or "")[:16].replace("T", " "),
+                    translate(s.get("last_sync_status", "never"), session.language),
+                ]
+                for s in session.sources
+            ]
             # Merge localized properties with dynamic values so labels survive updates.
             for component, value in dynamic.items():
                 if component in values and isinstance(value, dict):
@@ -920,6 +956,10 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
             retry_document_confirm,
             cancel_document_confirm,
             preview_text,
+            source_table,
+            source_selection,
+            sync_result,
+            delete_source_confirm,
         ]
         outputs = list(dict.fromkeys([*outputs, *localized]))
         options: dict[str, Any] = {
@@ -1147,5 +1187,72 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
             inputs=[state, default_model, default_top_k, default_temperature, show_sources],
             **options,
         )
+
+        # ── Source callbacks ──────────────────────────────────────────────────
+
+        _selected_source_id: list[str] = [""]  # mutable cell for the selected source ID
+
+        def select_source(session: Session, event: gr.SelectData) -> dict[Any, Any]:
+            index = event.index[0] if isinstance(event.index, (list, tuple)) else event.index
+            if isinstance(index, int) and 0 <= index < len(session.sources):
+                src = session.sources[index]
+                _selected_source_id[0] = src["source_id"]
+                return {
+                    state: session,
+                    source_selection: src["name"],
+                    sync_result: "",
+                    delete_source_confirm: False,
+                }
+            return {state: session}
+
+        def add_source(session: Session, name: str, path: str) -> dict[Any, Any]:
+            result = perform(session, None, lambda: controller.add_source(session, name, path, []))
+            result[source_new_name] = ""
+            result[source_new_path] = ""
+            return result
+
+        def do_sync(session: Session) -> dict[Any, Any]:
+            sid = _selected_source_id[0]
+            if not sid:
+                return {state: session, sync_result: "Select a source first."}
+            session.error = ""
+            try:
+                event = controller.sync_source(session, sid)
+                msg = (
+                    f"Sync completed: {event.get('added', 0)} added, "
+                    f"{event.get('changed', 0)} changed, "
+                    f"{event.get('deleted', 0)} deleted, "
+                    f"{event.get('skipped', 0)} skipped."
+                )
+                if event.get("failed", 0):
+                    msg += f" {event['failed']} failed."
+                result = render(session)
+                result[sync_result] = msg
+                return result
+            except BackendError as exc:
+                session.error = str(exc)
+                result = render(session)
+                result[sync_result] = str(exc)
+                return result
+
+        def do_delete_source(session: Session, confirmed: bool) -> dict[Any, Any]:
+            sid = _selected_source_id[0]
+            result = perform(
+                session, None, lambda: controller.delete_source(session, sid, confirmed)
+            )
+            result[delete_source_confirm] = False
+            result[sync_result] = ""
+            if not session.error:
+                _selected_source_id[0] = ""
+                result[source_selection] = ""
+            return result
+
+        source_table.select(select_source, inputs=[state], **options)
+        source_add_btn.click(
+            add_source, inputs=[state, source_new_name, source_new_path], **options
+        )
+        sync_now_btn.click(do_sync, inputs=state, **options)
+        delete_source_btn.click(do_delete_source, inputs=[state, delete_source_confirm], **options)
+
     demo.queue(max_size=32, default_concurrency_limit=1)
     return demo

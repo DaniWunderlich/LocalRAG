@@ -58,6 +58,7 @@ class Session:
     summaries: list[dict[str, Any]] = field(default_factory=list)
     documents: list[dict[str, Any]] = field(default_factory=list)
     kbs: list[dict[str, Any]] = field(default_factory=list)
+    sources: list[dict[str, Any]] = field(default_factory=list)
     attachments: list[dict[str, Any]] = field(default_factory=list)
     models: list[str] = field(default_factory=list)
     model: str = ""
@@ -212,6 +213,7 @@ class Workspace:
         session.summaries = self.client.conversations()
         session.documents = self.client.documents()
         session.kbs = self.client.knowledge_bases()
+        session.sources = self.client.sources()
         if session.active_id:
             if session.active_id not in {item["conversation_id"] for item in session.summaries}:
                 session.active_id = None
@@ -576,4 +578,40 @@ class Workspace:
         }:
             raise BackendError("Select a queued document and confirm the cancellation.")
         self.client.cancel_indexing(str(session.selected_document))
+        self.refresh(session)
+
+    def add_source(self, session: Session, name: str, path: str, kb_ids: list[str]) -> None:
+        """Create a new document source and refresh."""
+        name = name.strip()
+        path = path.strip()
+        if not name:
+            raise BackendError("Enter a name for the source.")
+        if not path:
+            raise BackendError("Enter the directory path for the source.")
+        self.client.create_source(name, path, knowledge_base_ids=kb_ids)
+        self.refresh(session)
+
+    def sync_source(self, session: Session, source_id: str) -> dict:
+        """Trigger a manual synchronisation for one source."""
+        if source_id not in {s["source_id"] for s in session.sources}:
+            raise BackendError("Source not found.")
+        result = self.client.sync_source(source_id)
+        self.refresh(session)
+        return result
+
+    def delete_source(self, session: Session, source_id: str, confirmed: bool) -> None:
+        """Delete the selected document source."""
+        if not confirmed:
+            raise BackendError("Confirm that this source should be deleted.")
+        if source_id not in {s["source_id"] for s in session.sources}:
+            raise BackendError("Source not found.")
+        self.client.delete_source(source_id)
+        self.refresh(session)
+
+    def toggle_source_auto_sync(self, session: Session, source_id: str) -> None:
+        """Toggle auto-sync on or off for a source."""
+        source = next((s for s in session.sources if s["source_id"] == source_id), None)
+        if source is None:
+            raise BackendError("Source not found.")
+        self.client.update_source(source_id, auto_sync=not source["auto_sync"])
         self.refresh(session)

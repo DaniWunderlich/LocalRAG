@@ -64,6 +64,95 @@ class KnowledgeBaseUpdate(BaseModel):
     description: str | None = Field(default=None, max_length=500)
 
 
+class DocumentSource(BaseModel):
+    """A watched local directory that is periodically synchronised."""
+
+    model_config = ConfigDict(frozen=True)
+    source_id: UUID
+    name: str = Field(min_length=1, max_length=120)
+    path: str = Field(min_length=1)  # Filesystem path stored as string
+    knowledge_base_ids: list[UUID] = Field(default_factory=list)
+    enabled: bool = True
+    auto_sync: bool = False
+    sync_interval_minutes: int = Field(default=60, ge=1, le=10080)
+    include_patterns: list[str] = Field(default_factory=lambda: ["*"])
+    exclude_patterns: list[str] = Field(default_factory=list)
+    on_delete: Literal["remove", "keep"] = "remove"
+    created_at: datetime
+    updated_at: datetime
+    last_synced_at: datetime | None = None
+    last_sync_status: Literal["ok", "error", "partial", "never"] = "never"
+    last_sync_error: str | None = None
+
+
+class SyncRecord(BaseModel):
+    """Tracks a single file synchronised from a DocumentSource."""
+
+    model_config = ConfigDict(frozen=True)
+    source_id: UUID
+    relative_path: str
+    document_id: UUID
+    sha256: str
+    synced_at: datetime
+
+
+class SyncEvent(BaseModel):
+    """One synchronisation run result stored in source history."""
+
+    source_id: UUID
+    started_at: datetime
+    finished_at: datetime
+    status: Literal["ok", "error", "partial"]
+    added: int = 0
+    changed: int = 0
+    deleted: int = 0
+    skipped: int = 0
+    failed: int = 0
+    error: str | None = None
+
+
+class DocumentSourceCreate(BaseModel):
+    """Required and optional fields for creating a document source."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    name: str = Field(min_length=1, max_length=120)
+    path: str = Field(min_length=1)
+    knowledge_base_ids: list[UUID] = Field(default_factory=list)
+    auto_sync: bool = False
+    sync_interval_minutes: int = Field(default=60, ge=1, le=10080)
+    include_patterns: list[str] = Field(default_factory=lambda: ["*"])
+    exclude_patterns: list[str] = Field(default_factory=list)
+    on_delete: Literal["remove", "keep"] = "remove"
+
+
+class DocumentSourceUpdate(BaseModel):
+    """Validated partial edits to a document source."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    knowledge_base_ids: list[UUID] | None = None
+    enabled: bool | None = None
+    auto_sync: bool | None = None
+    sync_interval_minutes: int | None = Field(default=None, ge=1, le=10080)
+    include_patterns: list[str] | None = None
+    exclude_patterns: list[str] | None = None
+    on_delete: Literal["remove", "keep"] | None = None
+
+
+class DocumentSourceSummary(BaseModel):
+    """Lightweight source navigation data."""
+
+    source_id: UUID
+    name: str
+    path: str
+    enabled: bool
+    auto_sync: bool
+    document_count: int
+    last_synced_at: datetime | None
+    last_sync_status: Literal["ok", "error", "partial", "never"]
+    last_sync_error: str | None = None
+
+
 class PageContent(BaseModel):
     """Extracted text retaining its original page or section."""
 

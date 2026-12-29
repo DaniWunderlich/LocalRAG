@@ -2,6 +2,42 @@
 
 ## Unreleased
 
+## v0.8.0 — 2026-12-29
+
+### Added
+
+- **Document Sources** – watch local directories and sync them automatically into the library.
+
+  - `POST /api/v1/sources` – create a source pointing to a local directory (path is validated on the server).
+  - `GET / PATCH / DELETE /api/v1/sources/{id}` – manage sources.
+  - `POST /api/v1/sources/{id}/sync` – manually trigger a synchronisation; returns the event summary.
+  - `GET /api/v1/sources/{id}/history` – recent sync events (most recent first, last 50 kept).
+
+- **Sync engine** (`sync/engine.py`):
+  - Discovers all supported file types recursively in the configured directory.
+  - Skips unchanged files using SHA-256 content hashing (no re-embedding of identical content).
+  - Detects changed files and re-indexes them (old vectors removed first).
+  - Detects deleted files and removes them from the library (configurable via `on_delete`: `remove` or `keep`).
+  - Respects configurable `include_patterns` and `exclude_patterns` (glob).
+  - Deduplicates content across sources: files already indexed elsewhere are linked by hash.
+
+- **Automatic sync scheduler** (`sync/scheduler.py`) – checks every minute whether any source with `auto_sync=true` is due; respects per-source `sync_interval_minutes`.
+
+- **Sources tab** in the Library UI:
+  - Shows all sources with their document count, last sync time and status.
+  - _Sync now_ button for manual trigger.
+  - _Add source_ form (name + path).
+  - _Delete source_ with confirmation.
+
+- 13 new backend tests covering the full source lifecycle.
+
+### Upgrade
+
+```powershell
+docker compose up -d --build --no-deps --wait backend frontend
+```
+
+No reindexing required. Document sources are independent of existing library documents.
 ## v0.7.0 — 2026-12-29
 
 ### Added
