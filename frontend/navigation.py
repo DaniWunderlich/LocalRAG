@@ -49,9 +49,10 @@ def chat_navigation(session: Session) -> str:
     groups: dict[str, list[dict[str, str]]] = {}
     for item in session.summaries:
         if (
-            session.chat_query.casefold()
-            in (item["title"] + " " + item.get("folder", "")).casefold()
-        ):
+            session.chat_matches is not None and item["conversation_id"] in session.chat_matches
+        ) or session.chat_query.casefold() in (
+            item["title"] + " " + item.get("folder", "")
+        ).casefold():
             groups.setdefault(item.get("folder", ""), []).append(item)
     result = []
     for folder in sorted(groups, key=lambda value: (bool(value), value.casefold())):

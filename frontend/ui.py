@@ -8,6 +8,7 @@ from typing import Any
 import gradio as gr
 
 from api_client import BackendError
+from chat_tools import build_chat_tools
 from configuration import upload_size_label
 from localization import GERMAN, translate
 from navigation import RAIL_JS, chat_navigation
@@ -100,6 +101,7 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
             )
             find_chat = gr.Textbox(
                 label="Find a chat",
+                max_length=200,
                 placeholder="Find a chat",
                 show_label=False,
                 container=False,
@@ -322,6 +324,8 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
                 gr.Markdown(
                     "These defaults and reading preferences apply to this browser session. The embedding model is managed by the backend to keep the document index compatible."
                 )
+            with gr.Tab("Assistants & tools", id="tools") as tools_tab:
+                tool_events, refresh_tools = build_chat_tools(controller, state, composer)
             with gr.Tab("Sources", id="sources"):
                 gr.Markdown(
                     "# Document sources\nWatch local directories and sync them automatically into the library."
@@ -780,6 +784,18 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
 
         def filter_chats(session: Session, text: str) -> dict[Any, Any]:
             session.chat_query = text
+            try:
+                session.chat_matches = (
+                    {
+                        item["conversation_id"]
+                        for item in controller.client.search_conversations(text)
+                    }
+                    if text.strip()
+                    else None
+                )
+            except BackendError as failure:
+                session.error = str(failure)
+                return render(session)
             result = render(session)
             return {state: session, chats: result[chats]}
 
@@ -969,6 +985,9 @@ def create_workspace(workspace: Workspace | None = None) -> gr.Blocks:
             "concurrency_limit": 1,
             "show_progress": "minimal",
         }
+        refresh_tools(tools_tab)
+        for event in tool_events:
+            event.then(lambda session: render(session, True), inputs=state, **options)
         demo.load(
             initialise,
             inputs=[state, requested_chat, appearance_control, language_control],

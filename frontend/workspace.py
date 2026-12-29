@@ -59,6 +59,9 @@ class Session:
     documents: list[dict[str, Any]] = field(default_factory=list)
     kbs: list[dict[str, Any]] = field(default_factory=list)
     sources: list[dict[str, Any]] = field(default_factory=list)
+    assistants: list[dict[str, Any]] = field(default_factory=list)
+    prompts: list[dict[str, Any]] = field(default_factory=list)
+    chat_matches: set[str] | None = None
     attachments: list[dict[str, Any]] = field(default_factory=list)
     models: list[str] = field(default_factory=list)
     model: str = ""
@@ -214,6 +217,13 @@ class Workspace:
         session.documents = self.client.documents()
         session.kbs = self.client.knowledge_bases()
         session.sources = self.client.sources()
+        if session.chat_query.strip():
+            session.chat_matches = {
+                item["conversation_id"]
+                for item in self.client.search_conversations(session.chat_query)
+            }
+        else:
+            session.chat_matches = None
         if session.active_id:
             if session.active_id not in {item["conversation_id"] for item in session.summaries}:
                 session.active_id = None
