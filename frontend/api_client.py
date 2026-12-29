@@ -115,6 +115,62 @@ class BackendClient:
         result: list[dict[str, Any]] = self.request("GET", "/api/v1/conversations")
         return result
 
+    def search_conversations(self, query: str) -> list[dict[str, Any]]:
+        return self.request("GET", "/api/v1/conversations", params={"q": query})
+
+    def profiles(self, kind: str) -> list[dict[str, Any]]:
+        return self.request("GET", f"/api/v1/{kind}")
+
+    def save_profile(
+        self, kind: str, fields: dict[str, Any], profile_id: str = ""
+    ) -> dict[str, Any]:
+        return self.request(
+            "PUT" if profile_id else "POST",
+            f"/api/v1/{kind}" + (f"/{profile_id}" if profile_id else ""),
+            json=fields,
+        )
+
+    def delete_profile(self, kind: str, profile_id: str) -> None:
+        self.request("DELETE", f"/api/v1/{kind}/{profile_id}")
+
+    def apply_profile(self, conversation_id: str, kind: str, profile_id: str) -> dict[str, Any]:
+        return self.request(
+            "POST",
+            f"/api/v1/conversations/{conversation_id}/{kind}",
+            json={"profile_id": profile_id},
+        )
+
+    def branch_conversation(self, conversation_id: str, **fields: Any) -> dict[str, Any]:
+        return self.request(
+            "POST", f"/api/v1/conversations/{conversation_id}/branches", json=fields
+        )
+
+    def compare_models(
+        self, conversation_id: str, message: str, models: list[str]
+    ) -> dict[str, Any]:
+        return self.request(
+            "POST",
+            f"/api/v1/conversations/{conversation_id}/compare",
+            json={"message": message, "models": models},
+        )
+
+    def analyse_documents(self, **fields: Any) -> dict[str, Any]:
+        return self.request("POST", "/api/v1/analysis", json=fields)
+
+    def export_conversation(self, conversation_id: str, format: str) -> str:
+        try:
+            with httpx.Client(
+                base_url=self.base_url, timeout=self.timeout, trust_env=False
+            ) as client:
+                response = client.get(
+                    f"/api/v1/conversations/{conversation_id}/export", params={"format": format}
+                )
+                if response.is_error:
+                    raise BackendError("The chat could not be exported. Refresh and retry.")
+                return response.text
+        except httpx.HTTPError as exc:
+            raise BackendError("The backend is unavailable. Retry the export.") from exc
+
     def conversation(self, conversation_id: str) -> dict[str, Any]:
         """Restore one conversation and its independently saved preferences."""
         result: dict[str, Any] = self.request("GET", f"/api/v1/conversations/{conversation_id}")

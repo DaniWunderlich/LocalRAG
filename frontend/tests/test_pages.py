@@ -1,5 +1,6 @@
 """Gradio workspace tests for persistent conversations and inline documents."""
 
+import json
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from copy import deepcopy
@@ -26,6 +27,10 @@ class BackendDouble:
         self.uploads: list[tuple[str, str, bytes]] = []
         self.submissions: list[tuple[str, str, str]] = []
         self.fail_send = False
+        self.saved_profiles: dict[str, dict[str, dict[str, Any]]] = {
+            "assistants": {},
+            "prompts": {},
+        }
 
     def summaries(self) -> list[dict[str, Any]]:
         return [
@@ -110,6 +115,71 @@ class BackendDouble:
         )
         return deepcopy(chat)
 
+    def search_chats(self, query: str) -> list[dict[str, Any]]:
+        return [
+            s
+            for s in self.summaries()
+            if query.casefold()
+            in (
+                s["title"]
+                + " "
+                + s["folder"]
+                + " "
+                + " ".join(m["content"] for m in self.chats[s["conversation_id"]]["messages"])
+            ).casefold()
+        ]
+
+    def save_profile(
+        self, kind: str, fields: dict[str, Any], profile_id: str = ""
+    ) -> dict[str, Any]:
+        key = profile_id or str(uuid4())
+        record = {**deepcopy(fields), "profile_id": key}
+        self.saved_profiles[kind][key] = record
+        return deepcopy(record)
+
+    def apply_profile(self, key: str, kind: str, profile_id: str) -> dict[str, Any]:
+        record = deepcopy(self.saved_profiles[kind + "s"][profile_id])
+        if kind == "prompt":
+            return self.update(key, system_prompt=record["content"])
+        return self.update(
+            key,
+            **{n: v for n, v in record.items() if n not in {"profile_id", "name", "description"}},
+            use_library=bool(record.get("knowledge_base_ids")),
+        )
+
+    def branch(self, key: str, **fields: Any) -> dict[str, Any]:
+        original = deepcopy(self.chats[key])
+        messages = original["messages"]
+        index = next(
+            (i for i, m in enumerate(messages) if m["message_id"] == fields.get("message_id")),
+            len(messages) - 1,
+        )
+        if fields["mode"] != "fork" and not fields.get("message_id"):
+            index = next(
+                i for i in range(len(messages) - 1, -1, -1) if messages[i]["role"] == "user"
+            )
+        branch_id = str(uuid4())
+        self.chats[branch_id] = {
+            **original,
+            "conversation_id": branch_id,
+            "title": original["title"] + " (branch)",
+            "messages": messages[: index + (fields["mode"] == "fork")],
+        }
+        self.documents[branch_id] = deepcopy(self.documents[key])
+        if fields["mode"] != "fork":
+            self.send(branch_id, fields.get("content") or messages[index]["content"], str(uuid4()))
+        return deepcopy(self.chats[branch_id])
+
+    def export(self, key: str, format: str) -> str:
+        if format == "json":
+            return json.dumps(self.chats[key])
+        return (
+            "# "
+            + self.chats[key]["title"]
+            + "\n\n"
+            + "\n\n".join(m["content"] for m in self.chats[key]["messages"])
+        )
+
 
 @contextmanager
 def fake_backend() -> Iterator[BackendDouble]:
@@ -132,6 +202,13 @@ def fake_backend() -> Iterator[BackendDouble]:
         "documents": lambda: [],
         "knowledge_bases": lambda: [],
         "sources": lambda: [],
+        "search_conversations": backend.search_chats,
+        "profiles": lambda kind: deepcopy(list(backend.saved_profiles[kind].values())),
+        "save_profile": backend.save_profile,
+        "apply_profile": backend.apply_profile,
+        "delete_profile": lambda kind, key: backend.saved_profiles[kind].pop(key),
+        "branch_conversation": backend.branch,
+        "export_conversation": backend.export,
         "document_text": lambda doc_id: {
             "document_id": doc_id,
             "filename": "",

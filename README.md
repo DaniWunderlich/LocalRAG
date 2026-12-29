@@ -29,6 +29,18 @@ Current release: **v0.8.0** - [Changelog](CHANGELOG.md).
   runs in the background so the app stays responsive; queued and failed documents
   can be retried or cancelled from the Library tab.
 - Preview the extracted text of any library document directly in the Library tab.
+- Use **Assistants & tools** to save independent assistant profiles and prompt
+  templates, then apply their model, system prompt, knowledge bases, response
+  language and retrieval settings to a chat. Applying a profile copies its values;
+  later profile edits or deletion leave existing chats unchanged.
+- Search saved message content with **Find a chat**. Fork at a selected message,
+  edit a user message or regenerate an answer in a new branch, and download chats
+  as Markdown or JSON with their original source excerpts.
+- Compare two installed local models without changing the saved transcript.
+- Summarise, compare or extract information from selected indexed documents,
+  using Markdown, tables or validated JSON. Analysis uses all selected chunks;
+  oversized selections return a context-limit message. Select fewer/smaller
+  documents or increase `RAG_CONTEXT_TOKENS` within your model's capacity.
 - Keep separate saved chats, rename them, group them in folders and delete them
   through the sidebar menu.
 - Use private chat attachments or deliberately include documents from the shared
@@ -37,6 +49,42 @@ Current release: **v0.8.0** - [Changelog](CHANGELOG.md).
 - Send with **Enter**, add a line with **Shift+Enter**, and keep focus in the
   composer when sending. Answers stream token by token; click **Stop generating**
   to cancel at any time. Failed questions remain available for retry.
+
+## Using assistants and chat tools
+
+Open **Assistants & tools** and choose **New profile** to create an assistant or
+prompt template. Select a saved profile to edit it; **Apply assistant to chat** or
+**Apply prompt to chat** copies it into the current chat (or creates a chat).
+An assistant with no selected knowledge bases uses private attachments and general
+chat; selecting knowledge bases enables those library documents. A blank response
+language follows the question's language. `inherit` keeps the backend retrieval
+default. Reranking currently uses BM25 over dense search candidates.
+
+**Current chat preferences** changes only that chat's prompt and response language.
+Under **Chat branches and export**, select a message to choose the branch point;
+regeneration and editing operate on user turns. Leaving the selection empty uses
+the latest user turn. The original chat stays intact. A failed generation leaves
+the new branch available for retry. The usual model context budget retains recent
+complete turns for long chats; full transcripts remain saved and exported.
+
+Document analysis accepts explicitly selected library documents and attachments
+from the current chat. Compare requires at least two documents. JSON output is
+validated for document fields and source references; unsupported model output
+returns an error. Tables and factual accuracy still depend on the local model.
+Model comparisons show both answers and their evidence without adding chat turns.
+
+Profiles are stored in `assistants/` and `prompts/` beside the existing `chats/`
+directory on the document volume. Include these directories in backups. Existing
+chat records load with empty prompts and inherited retrieval defaults; no reindex
+or manual migration is required. No additional services or dependencies are needed.
+
+## Development progress
+
+Slices 1–5 have landed on `main`; slice 6 adds assistants and chat tools. Slices
+7 (knowledge service/MCP) and 8 (server security/multi-user operation) remain open.
+Earlier roadmap targets still have gaps: OCR/Docling is not implemented, rich
+metadata/tag management is limited, and hybrid retrieval lacks an independent
+sparse search. The evaluation tooling has no published real-model quality result.
 
 ## A look inside
 
@@ -142,14 +190,16 @@ volumes together. Changing the embedding model requires a controlled reindex.
 
 ## Limits
 
-Uploads are indexed synchronously, and answers arrive as complete responses.
-Large documents or slower models can take time. The current backend serialises
-mutations and runs as a single instance. OCR and authentication are not included.
+Library uploads are indexed in the background; private chat attachments still
+index synchronously. Answers stream as they are generated. Large documents or
+slower models can take time. The backend serialises mutations per chat and runs
+as a single instance. OCR and authentication are not included.
 Source excerpts show the evidence supplied to the model; answer quality and
 citation compliance still depend on the chosen model.
 
 ## Tests
 
 The [backend](backend/tests) and [frontend](frontend/tests) have automated pytest
-test suites. The pytest badge identifies the test framework. GitHub Actions is
-not configured yet, so there is no live CI test status.
+test suites. GitHub Actions runs lint/format checks, backend coverage, frontend
+unit and Playwright tests, image builds and Compose validation on pushes and PRs.
+Regular tests use synthetic documents and Ollama doubles, without downloading models.

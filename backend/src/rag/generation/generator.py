@@ -42,68 +42,32 @@ async def generate_answer(
     history: list[HistoryMessage] | None = None,
     *,
     allow_general: bool = False,
+    system_prompt: str = "",
+    response_language: str = "",
 ) -> ChatResponse:
     """Reserve room for instructions, question, output and token estimation error."""
-    general_chat = allow_general and not chunks
-    if not chunks and not general_chat:
+    prepared = await _prepare_generation(
+        question,
+        chunks,
+        model,
+        temperature,
+        ollama,
+        settings,
+        history,
+        allow_general=allow_general,
+        custom_prompt=system_prompt,
+        response_language=response_language,
+    )
+    if prepared is None:
         return ChatResponse(answer=NO_CONTEXT, sources=[])
-    system_prompt = GENERAL_SYSTEM_PROMPT if general_chat else SYSTEM_PROMPT
-    info = await ollama.model_info(model, "completion")
-    selected_history: list[dict[str, str]] = []
-    history_budget = min(1024, max(0, info.context_length // 6))
-    for turn in reversed(history or []):
-        content = re.sub(r"\[Source \d+\]", "", turn.content)
-        cost = count_tokens(content) + 8
-        if cost > history_budget:
-            break
-        history_budget -= cost
-        selected_history.insert(0, {"role": turn.role, "content": content})
-    # Start at a complete user/assistant exchange when older context is omitted.
-    while selected_history and selected_history[0]["role"] != "user":
-        selected_history.pop(0)
-    question_block = (
-        question if general_chat else f"Document excerpts (JSON records):\n\nQuestion: {question}"
-    )
-    overhead = (
-        count_tokens(system_prompt)
-        + count_tokens(question_block)
-        + 128
-        + sum(count_tokens(turn["content"]) + 8 for turn in selected_history)
-    )
-    context_length = min(
-        info.context_length,
-        settings.rag_context_tokens + overhead + settings.rag_answer_tokens + 1024,
-    )
-    budget = min(
-        settings.rag_context_tokens,
-        int((context_length - settings.rag_answer_tokens) / 1.25) - overhead,
-    )
-    if budget <= 0:
-        raise AppError(
-            "The question and output reserve exceed this model's context limit.",
-            422,
-            "context_limit",
-        )
-    context, sources = assemble_context(chunks, budget)
-    if not sources and not general_chat:
-        return ChatResponse(answer=NO_CONTEXT, sources=[])
-    messages = [
-        {"role": "system", "content": system_prompt},
-        *selected_history,
-        {
-            "role": "user",
-            "content": question
-            if general_chat
-            else f"Document excerpts (JSON records):\n{context}\n\nQuestion: {question}",
-        },
-    ]
+    messages, sources, model_name, context_length, answer_tokens = prepared
     started = perf_counter()
     answer = await ollama.chat(
-        info.name,
+        model_name,
         messages,
         temperature,
         context_length,
-        settings.rag_answer_tokens,
+        answer_tokens,
     )
     # Reject fabricated source labels instead of displaying them as valid evidence.
     if any(
@@ -150,12 +114,20 @@ async def _prepare_generation(
     history: list[HistoryMessage] | None,
     *,
     allow_general: bool,
+    custom_prompt: str = "",
+    response_language: str = "",
 ) -> tuple[list[dict[str, str]], list[Source], str, int, int] | None:
     """Return (messages, sources, model_name, context_length, answer_tokens) or None for no-context."""
     general_chat = allow_general and not chunks
     if not chunks and not general_chat:
         return None
     system_prompt = GENERAL_SYSTEM_PROMPT if general_chat else SYSTEM_PROMPT
+    if custom_prompt:
+        system_prompt += (
+            "\n\nAdditional user preferences (retain the evidence rules above):\n" + custom_prompt
+        )
+    if response_language:
+        system_prompt += "\n\nRequested response language: " + response_language
     info = await ollama.model_info(model, "completion")
     selected_history: list[dict[str, str]] = []
     history_budget = min(1024, max(0, info.context_length // 6))
@@ -210,6 +182,8 @@ async def generate_answer_stream(
     history: list[HistoryMessage] | None = None,
     *,
     allow_general: bool = False,
+    system_prompt: str = "",
+    response_language: str = "",
 ) -> tuple[AsyncIterator[str], list[Source]]:
     """Set up context and return (token_stream, sources) for streaming generation.
 
@@ -217,7 +191,16 @@ async def generate_answer_stream(
     and sources is empty. The caller accumulates tokens and validates citations.
     """
     prepared = await _prepare_generation(
-        question, chunks, model, temperature, ollama, settings, history, allow_general=allow_general
+        question,
+        chunks,
+        model,
+        temperature,
+        ollama,
+        settings,
+        history,
+        allow_general=allow_general,
+        custom_prompt=system_prompt,
+        response_language=response_language,
     )
     if prepared is None:
 

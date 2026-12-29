@@ -220,6 +220,17 @@ class ConversationMessage(HistoryMessage):
     sources: list[Source] = Field(default_factory=list)
 
 
+class RetrievalOptions(BaseModel):
+    """Per-chat overrides; omitted values inherit the backend configuration."""
+
+    model_config = ConfigDict(extra="forbid")
+    hybrid_search: bool | None = None
+    hybrid_bm25_weight: float | None = Field(default=None, ge=0, le=1)
+    query_rewrite: bool | None = None
+    rag_min_score: float | None = Field(default=None, ge=0, le=1)
+    rag_reranker: Literal["none", "bm25"] | None = None
+
+
 class Conversation(BaseModel):
     """One independently configured, locally persisted conversation."""
 
@@ -237,6 +248,10 @@ class Conversation(BaseModel):
     document_ids: list[UUID] = Field(default_factory=list)
     messages: list[ConversationMessage] = Field(default_factory=list)
     status: Literal["active", "deleting"] = "active"
+    revision: int = Field(default=0, ge=0)
+    system_prompt: str = Field(default="", max_length=12000)
+    response_language: str = Field(default="", max_length=80)
+    retrieval: RetrievalOptions = Field(default_factory=RetrievalOptions)
 
 
 class ConversationSummary(BaseModel):
@@ -271,6 +286,9 @@ class ConversationUpdate(BaseModel):
     temperature: float | None = Field(default=None, ge=0, le=1)
     use_library: bool | None = None
     knowledge_base_ids: list[UUID] | None = None
+    system_prompt: str | None = Field(default=None, max_length=12000)
+    response_language: str | None = Field(default=None, max_length=80)
+    retrieval: RetrievalOptions | None = None
 
 
 class ConversationSend(BaseModel):
@@ -293,3 +311,68 @@ class ConversationImport(ConversationCreate):
 
     conversation_id: UUID
     messages: list[ImportedMessage] = Field(min_length=1, max_length=1000)
+
+
+class AssistantCreate(BaseModel):
+    """A reusable configuration copied into chats when explicitly applied."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=500)
+    system_prompt: str = Field(default="", max_length=12000)
+    model: str = Field(default="", max_length=200)
+    knowledge_base_ids: list[UUID] = Field(default_factory=list, max_length=100)
+    temperature: float = Field(default=0.2, ge=0, le=1)
+    top_k: int = Field(default=5, ge=1, le=20)
+    retrieval: RetrievalOptions = Field(default_factory=RetrievalOptions)
+    response_language: str = Field(default="", max_length=80)
+
+
+class Assistant(AssistantCreate):
+    profile_id: UUID
+    created_at: datetime
+    updated_at: datetime
+
+
+class PromptCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=500)
+    content: str = Field(min_length=1, max_length=12000)
+
+
+class PromptTemplate(PromptCreate):
+    profile_id: UUID
+    created_at: datetime
+    updated_at: datetime
+
+
+class ProfileApply(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    profile_id: UUID
+
+
+class ConversationBranch(BaseModel):
+    """Fork at a selected message or rerun a user turn in a new branch."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    message_id: UUID | None = None
+    mode: Literal["fork", "regenerate", "edit"] = "fork"
+    content: str | None = Field(default=None, min_length=1, max_length=8000)
+    model: str | None = Field(default=None, min_length=1, max_length=200)
+
+
+class ModelCompare(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    message: str = Field(min_length=1, max_length=8000)
+    models: list[str] = Field(min_length=2, max_length=2)
+
+
+class DocumentAnalysis(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    document_ids: list[UUID] = Field(min_length=1, max_length=20)
+    task: Literal["summarize", "compare", "extract"] = "summarize"
+    output_format: Literal["markdown", "table", "json"] = "markdown"
+    instructions: str = Field(default="", max_length=4000)
+    model: str = Field(min_length=1, max_length=200)
+    conversation_id: UUID | None = None

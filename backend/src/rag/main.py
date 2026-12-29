@@ -10,7 +10,17 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from rag.api import chat, conversations, documents, health, knowledge_bases, search, sources
+from rag.api import (
+    chat,
+    chat_tools,
+    conversations,
+    documents,
+    health,
+    knowledge_bases,
+    profiles,
+    search,
+    sources,
+)
 from rag.config import Settings
 from rag.errors import AppError
 from rag.ingestion.queue import AsyncIndexQueue
@@ -87,6 +97,8 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         conversations.router,
         knowledge_bases.router,
         sources.router,
+        profiles.router,
+        chat_tools.router,
         health.router,
     ):
         app.include_router(router)
