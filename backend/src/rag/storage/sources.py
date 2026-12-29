@@ -93,6 +93,9 @@ class SyncRecordStore:
         updated[key] = record
         self._commit(updated)
 
+    def list_for_document(self, document_id: UUID) -> list[SyncRecord]:
+        return [record for record in self._records.values() if record.document_id == document_id]
+
     def delete(self, source_id: UUID, relative_path: str) -> None:
         key = self._key(source_id, relative_path)
         updated = {k: v for k, v in self._records.items() if k != key}

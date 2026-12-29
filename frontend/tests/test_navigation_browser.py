@@ -23,6 +23,52 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+def test_chat_navigation_remains_usable_during_another_chat_generation(isolated_ui):
+    url, backend = isolated_ui
+    backend.chats.clear()
+    first = backend.create("chat:test", 5, 0.2)["conversation_id"]
+    second = backend.create("chat:test", 5, 0.2)["conversation_id"]
+    backend.update(first, title="Slow chat")
+    backend.update(second, title="Other chat")
+    started, finish = threading.Event(), threading.Event()
+
+    def delayed(key, text, request_id):
+        if key == first:
+            started.set()
+            assert finish.wait(15)
+        return backend.send(key, text, request_id)
+
+    with (
+        patch.object(BackendClient, "send_message", side_effect=delayed),
+        sync_playwright() as playwright,
+    ):
+        browser = playwright.chromium.launch()
+        page = browser.new_page()
+        try:
+            page.goto(url + "?chat=" + first)
+            expect(page.locator("#chat-title")).to_contain_text("Slow chat")
+            page.locator("#composer textarea").fill("A slow question")
+            page.locator("#composer textarea").press("Enter")
+            assert started.wait(5)
+            page.get_by_role("button", name="Other chat", exact=True).click()
+            expect(page.locator("#chat-title")).to_contain_text("Other chat")
+            page.locator("#composer textarea").fill("Keep this other draft")
+            finish.set()
+            page.get_by_role("button", name="Refresh", exact=True).click()
+            expect(page.get_by_role("button", name="A slow question", exact=True)).to_be_visible()
+            page.get_by_role("button", name="A slow question", exact=True).click()
+            expect(page.locator("#transcript")).to_contain_text("The release is on Friday.")
+            page.get_by_role("button", name="Other chat", exact=True).click()
+            expect(page.locator("#composer textarea")).to_have_value("Keep this other draft")
+            assert (
+                len(backend.chats[first]["messages"]) == 2
+                and backend.chats[second]["messages"] == []
+            )
+        finally:
+            finish.set()
+            browser.close()
+
+
 def test_library_upload_hint_follows_backend_limit_in_both_languages(
     isolated_ui: tuple[str, BackendDouble],
 ) -> None:

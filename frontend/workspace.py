@@ -3,12 +3,13 @@
 import mimetypes
 import os
 import tempfile
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from html import escape
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from api_client import BackendClient, BackendError
 from configuration import upload_limit
@@ -26,6 +27,12 @@ FILE_TYPES = [
     ".csv",
     ".xlsx",
     ".pptx",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".tif",
+    ".tiff",
+    ".bmp",
 ]
 
 
@@ -80,6 +87,7 @@ class Session:
     chat_query: str = ""
     library_query: str = ""
     kb_filter: str = ""
+    metadata_filters: dict[str, Any] = field(default_factory=dict)
     selected_document: str | None = None
     selected_kb_id: str | None = None
     selected_source: str = ""
@@ -126,8 +134,17 @@ def source_details(sources: list[dict[str, Any]], show_text: bool, language: str
             source.get("section") or f"{translate('Chunk', language)} {source['chunk_index'] + 1}"
         )
         entries.append(
-            f"<p><strong>{escape(label)}</strong><br>{escape(location)} - {translate('similarity', language)} {source['score']:.3f}</p>"
+            f"<p><strong>{escape(label)}</strong><br>{escape(location)} - {('BM25' if source.get('score_kind') == 'bm25' else translate('similarity', language))} {source['score']:.3f}</p>"
         )
+        try:
+            key = str(UUID(source["document_id"]))
+            prefix = "/account/document/" if server_mode() else "/document/"
+            fragment = "#page=" + str(int(source["page"])) if source.get("page") else ""
+            entries.append(
+                f'<a href="{prefix}{key}{fragment}" target="_blank" rel="noopener">{translate("Open original", language)}</a>'
+            )
+        except ValueError, KeyError, TypeError:
+            pass
         if show_text:
             entries.append(f"<pre>{escape(source['text'])}</pre>")
     return f"\n\n<details><summary>{translate('Sources', language)} ({len(sources)})</summary>{''.join(entries)}</details>"
@@ -163,7 +180,12 @@ def document_rows(documents: list[dict[str, Any]], language: str = "en") -> list
             if item["size_bytes"] >= 1024
             else f"{item['size_bytes']} B",
             item["chunk_count"],
-            translate(item["status"], language),
+            translate(item["status"], language)
+            + (
+                f" ({item.get('progress', 0)}%)"
+                if item["status"] in {"queued", "processing"}
+                else ""
+            ),
             translate(item.get("error") or "", language),
         ]
         for item in documents
@@ -240,8 +262,12 @@ class Workspace:
                 session.conversation = None
                 session.attachments = []
             else:
-                session.conversation = self.client.conversation(session.active_id)
-                session.attachments = self.client.attachments(session.active_id)
+                target = session.active_id
+                conversation = self.client.conversation(target)
+                attachments = self.client.attachments(target)
+                if session.active_id == target:
+                    session.conversation = conversation
+                    session.attachments = attachments
 
     def select(
         self, session: Session, conversation_id: str, payload: dict[str, Any] | None
@@ -314,21 +340,27 @@ class Workspace:
         """Resume remaining uploads and reuse the message's idempotency key."""
         if not session.active_id or session.active_id not in session.pending:
             return
-        pending = session.pending[session.active_id]
+        target = session.active_id
+        pending = session.pending[target]
         while pending.draft.files:
             path = Path(pending.draft.files[0])
             self.validate(session, Draft(files=[str(path)]))
             self.client.upload_attachment(
-                session.active_id,
+                target,
                 path.name,
                 path.read_bytes(),
                 mimetypes.guess_type(path.name)[0] or "application/octet-stream",
             )
             pending.draft.files.pop(0)
+        for item in self.client.attachments(target):
+            if item["status"] in {"failed", "cancelled"}:
+                self.client.retry_document(item["document_id"])
+        for _ in self.wait_attachments(session, target):
+            pass
         if pending.draft.text.strip():
-            self.client.send_message(session.active_id, pending.draft.text, pending.request_id)
-        del session.pending[session.active_id]
-        session.drafts.pop(session.active_id, None)
+            self.client.send_message(target, pending.draft.text, pending.request_id)
+        session.pending.pop(target, None)
+        session.drafts.pop(target, None)
         session.error = ""
         self.refresh(session)
 
@@ -360,15 +392,16 @@ class Workspace:
 
         session.drafts[session.key] = Draft(draft.text, draft.files.copy())
         sub = Submission(draft)
-        session.pending[session.key] = sub
+        target = session.active_id
+        session.pending[target] = sub
 
-        # Upload any attached files first (synchronous).
+        # Upload originals quickly; indexing runs independently in backend workers.
         while sub.draft.files:
             path = Path(sub.draft.files[0])
             self.validate(session, Draft(files=[str(path)]))
             yield ("status", "uploading")
             self.client.upload_attachment(
-                session.active_id,  # type: ignore[arg-type]
+                target,
                 path.name,
                 path.read_bytes(),
                 mimetypes.guess_type(path.name)[0] or "application/octet-stream",
@@ -376,16 +409,18 @@ class Workspace:
             sub.draft.files.pop(0)
             self.refresh(session)
 
+        yield from self.wait_attachments(session, target)
+
         if not sub.draft.text.strip():
-            del session.pending[session.active_id]  # type: ignore[index]
-            session.drafts.pop(session.active_id, None)
+            session.pending.pop(target, None)
+            session.drafts.pop(target, None)
             return
 
         partial = ""
         completed = False
         try:
             for event in self.client.stream_message(
-                session.active_id,  # type: ignore[arg-type]
+                target,
                 sub.draft.text,
                 sub.request_id,
             ):
@@ -397,12 +432,12 @@ class Workspace:
                     yield ("token", partial)
                 elif event_type == "done":
                     completed = True
-                    del session.pending[session.active_id]  # type: ignore[index]
-                    session.drafts.pop(session.active_id, None)
+                    session.pending.pop(target, None)
+                    session.drafts.pop(target, None)
                     session.error = ""
                     # Update session from the returned conversation.
                     conversation = event.get("conversation")
-                    if isinstance(conversation, dict):
+                    if isinstance(conversation, dict) and session.active_id == target:
                         session.conversation = conversation
                     self.refresh(session)
                     yield ("done", session)
@@ -413,6 +448,30 @@ class Workspace:
             if not completed:
                 # Stream aborted or error — pending stays so user can retry/discard.
                 pass
+
+    def wait_attachments(self, session: Session, target: str):
+        deadline = (
+            time.monotonic() + self.client.timeout
+            if hasattr(self.client, "timeout")
+            else time.monotonic() + 600
+        )
+        while True:
+            attachments = self.client.attachments(target)
+            if session.active_id == target:
+                session.attachments = attachments
+            failed = [item for item in attachments if item["status"] in {"failed", "cancelled"}]
+            if failed:
+                raise BackendError(
+                    "An attachment could not be indexed. Retry it or remove it before sending."
+                )
+            if not any(item["status"] in {"queued", "processing"} for item in attachments):
+                return
+            if time.monotonic() >= deadline:
+                raise BackendError(
+                    "Attachments are still indexing. Retry this submission when they finish."
+                )
+            yield ("status", "indexing")
+            time.sleep(0.25)
 
     def discard(self, session: Session) -> None:
         """Discard only the selected chat's transient failed request."""
@@ -534,11 +593,34 @@ class Workspace:
 
     def visible_documents_in_kb(self, session: Session) -> list[dict[str, Any]]:
         """Apply text filter and optional KB filter to the library table."""
+        filters = session.metadata_filters
+
+        def matches(item):
+            if filters.get("status") and item["status"] != filters["status"]:
+                return False
+            if filters.get("content_type") and item["content_type"] != filters["content_type"]:
+                return False
+            if filters.get("tag") and filters["tag"].casefold() not in {
+                tag.casefold() for tag in item.get("tags", [])
+            }:
+                return False
+            if filters.get("source_id") and filters["source_id"] not in item.get("source_ids", []):
+                return False
+            imported = item.get("uploaded_at", "")[:10]
+            if filters.get("since") and imported < filters["since"]:
+                return False
+            if filters.get("until") and imported > filters["until"]:
+                return False
+            return item["size_bytes"] >= filters.get("min_bytes", 0) and (
+                filters.get("max_bytes") is None or item["size_bytes"] <= filters["max_bytes"]
+            )
+
         return [
             item
             for item in session.documents
             if session.library_query.casefold() in item["filename"].casefold()
             and (not session.kb_filter or session.kb_filter in item.get("knowledge_base_ids", []))
+            and matches(item)
         ]
 
     def create_kb(self, session: Session, name: str, description: str) -> None:

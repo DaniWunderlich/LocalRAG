@@ -18,6 +18,7 @@ dependencies = [
     "mcp>=2.4.1,<3",
     "argon2-cffi>=25.1.0",
     "portalocker>=4.4.2",
+    "pillow>=13.0.0",
 ]
 
 [dependency-groups]
@@ -53,5 +54,6 @@ strict = true
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+pythonpath = [".."]
 markers = ["integration: requires an isolated Qdrant service"]
 addopts = "-m 'not integration'"

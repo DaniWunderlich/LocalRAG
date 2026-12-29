@@ -31,6 +31,16 @@ class Settings(BaseSettings):
     document_storage_path: Path = Path("data/documents")
     max_indexing_workers: int = Field(default=2, ge=1, le=16)
     parser_provider: str = Field(default="default", pattern=r"^(default|docling)$")
+    ocr_enabled: bool = True
+    ocr_languages: str = Field(default="eng+deu", pattern=r"^[A-Za-z0-9_+-]{1,100}$")
+    ocr_timeout_seconds: float = Field(default=60, gt=0, le=600)
+    ocr_max_pages: int = Field(default=200, ge=1, le=2000)
+    ocr_max_pixels: int = Field(default=20000000, ge=1000000, le=50000000)
+    tesseract_command: str = "tesseract"
+    pdf_render_command: str = "pdftoppm"
+    docling_url: AnyHttpUrl = AnyHttpUrl("http://docling:5001")
+    docling_api_key: SecretStr = Field(default=SecretStr(""), repr=False)
+    docling_timeout_seconds: float = Field(default=600, gt=0, le=3600)
     # RAG pipeline settings
     chunking_strategy: str = Field(
         default="fixed_size", pattern=r"^(fixed_size|recursive|section_based)$"

@@ -1,5 +1,6 @@
 """Independent retrieval and exact, budgeted source context assembly."""
 
+import asyncio
 import json
 import logging
 from time import perf_counter
@@ -11,7 +12,13 @@ from rag.ingestion.chunker import count_tokens
 from rag.models import HistoryMessage, Source
 from rag.providers.ollama import OllamaClient
 from rag.providers.qdrant import QdrantProvider
-from rag.retrieval.reranker import apply_min_score, bm25_rerank, deduplicate_sources
+from rag.retrieval.reranker import (
+    apply_min_score,
+    bm25_rerank,
+    deduplicate_sources,
+    fuse_ranks,
+    sparse_search,
+)
 from rag.storage.documents import DocumentRegistry
 
 logger = logging.getLogger(__name__)
@@ -35,8 +42,8 @@ async def retrieve_chunks(
 
     When settings.query_rewrite is True, follow-up questions are reformulated
     into standalone queries using the conversation history.
-    When settings.hybrid_search is True, BM25 reranking and RRF fusion are
-    applied on a wider candidate set before returning the final top_k results.
+    When settings.hybrid_search is True, an independent BM25 search over the
+    authorized corpus is combined with dense candidates using weighted RRF.
     """
     started = perf_counter()
 
@@ -87,11 +94,13 @@ async def retrieve_chunks(
     sources = apply_min_score(sources, settings.rag_min_score)
 
     # 4 ── Hybrid reranking with BM25 + RRF
-    if settings.hybrid_search and sources:
-        sources = bm25_rerank(effective_query, sources, bm25_weight=settings.hybrid_bm25_weight)
+    if settings.hybrid_search:
+        corpus = await qdrant.lexical_corpus(ids)
+        sparse = await asyncio.to_thread(sparse_search, effective_query, corpus, candidate_k)
+        sources = fuse_ranks(sources, sparse, settings.hybrid_bm25_weight)
 
     # 5 ── BM25-only reranker (without density hybrid)
-    elif settings.rag_reranker == "bm25" and sources:
+    if settings.rag_reranker == "bm25" and sources:
         sources = bm25_rerank(effective_query, sources, bm25_weight=1.0)
 
     # 6 ── Deduplicate overlapping chunks

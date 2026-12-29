@@ -56,6 +56,11 @@ class SyncScheduler:
             for kb_id in source.knowledge_base_ids:
                 services.require_write(services.kb_store, kb_id)
         async with self.source_lock(source_id):
+            source = services.source_store.get(source_id)
+            if source is None:
+                return
+            if services.settings.auth_enabled:
+                services.authorize_source_path(Path(source.path))
             event = await sync_source(
                 source,
                 services.registry,

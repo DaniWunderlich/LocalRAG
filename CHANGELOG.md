@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Roadmap completion — remaining requirements from slices 2–5
+
+- Editable document tags and KB assignments, metadata and source filters,
+  library statistics, persisted parser/model provenance and protected originals.
+- Bounded local Tesseract/Poppler OCR, optional offline Docling HTTP integration,
+  cached parsed previews and cancellable background indexing for private attachments.
+- Independent authorized-corpus BM25 search combined with dense retrieval using
+  weighted RRF; scores retain their dense/BM25 meaning and request overrides stay local.
+- Editable source settings and history; immutable replacements preserve shared
+  references, manual KB assignments, chat evidence and the last successful version.
+- Reproducible 12-document, 21-question comparison with installed local models,
+  three retrieval variants, raw answers, measurements and explicit review limitations.
+- Synthetic browser/account/recovery coverage and non-root, network-isolated
+  container tests with real OCR. No automatic model downloads or AI opt-in.
+
 ### Slice 8 — Private server and recovery
 
 - Optional accounts with Argon2id passwords, revocable browser/API credentials,

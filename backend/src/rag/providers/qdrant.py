@@ -221,6 +221,43 @@ class QdrantProvider:
                 offset = next_offset
             return sorted(all_points, key=lambda p: int(p.get("chunk_index", 0)))
 
+    async def lexical_corpus(self, document_ids: list[UUID]) -> list[Source]:
+        """Scroll the complete authorized corpus, independently of dense hits."""
+        if not document_ids:
+            return []
+        with translate_errors():
+            condition = models.Filter(
+                must=[
+                    models.FieldCondition(
+                        key="document_id",
+                        match=models.MatchAny(any=[str(key) for key in document_ids]),
+                    )
+                ]
+            )
+            sources, offset = [], None
+            while True:
+                points, offset = await self.client.scroll(
+                    self.collection,
+                    scroll_filter=condition,
+                    limit=256,
+                    offset=offset,
+                    with_payload=True,
+                    with_vectors=False,
+                )
+                sources.extend(
+                    Source.model_validate(
+                        {
+                            **(point.payload or {}),
+                            "score": 0,
+                            "chunk_id": str(point.id),
+                            "score_kind": "bm25",
+                        }
+                    )
+                    for point in points
+                )
+                if offset is None:
+                    return sorted(sources, key=lambda source: source.chunk_id)
+
     async def ping(self) -> bool:
         """Check connectivity without modifying the collection."""
         try:

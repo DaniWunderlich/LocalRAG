@@ -24,6 +24,41 @@ def _tokenise(text: str) -> list[str]:
     return [m.group().lower() for m in _WORD.finditer(text)]
 
 
+def sparse_search(query: str, corpus: list[Source], limit: int) -> list[Source]:
+    """BM25 over all authorized chunks; never depend on dense candidate recall."""
+    tokens = _tokenise(query)
+    rows = [(source, _tokenise(source.text)) for source in corpus]
+    rows = [(source, words) for source, words in rows if words]
+    if not tokens or not rows:
+        return []
+    scores = BM25Okapi([words for _, words in rows]).get_scores(tokens)
+    matched = [
+        (index, source)
+        for index, (source, words) in enumerate(rows)
+        if set(tokens).intersection(words)
+    ]
+    ranked = sorted(matched, key=lambda pair: (-float(scores[pair[0]]), pair[1].chunk_id))
+    return [
+        source.model_copy(update={"score": float(scores[index]), "score_kind": "bm25"})
+        for index, source in ranked[:limit]
+    ]
+
+
+def fuse_ranks(dense: list[Source], sparse: list[Source], weight: float) -> list[Source]:
+    """Weighted RRF, preserving the original score and its measurement kind."""
+    scores, records = {}, {}
+    for ranking, branch_weight in ((dense, 1 - weight), (sparse, weight)):
+        if branch_weight <= 0:
+            continue
+        for rank, source in enumerate(ranking, 1):
+            scores[source.chunk_id] = scores.get(source.chunk_id, 0) + branch_weight / (60 + rank)
+            records.setdefault(source.chunk_id, source)
+    return [
+        records[key].model_copy(update={"fusion_score": scores[key]})
+        for key in sorted(scores, key=lambda key: (-scores[key], key))
+    ]
+
+
 def bm25_rerank(
     query: str,
     sources: list[Source],
@@ -45,6 +80,8 @@ def bm25_rerank(
         return sources
 
     tokenised_corpus = [_tokenise(s.text) for s in sources]
+    if not any(tokenised_corpus):
+        return sources
     bm25 = BM25Okapi(tokenised_corpus)
     bm25_scores = bm25.get_scores(_tokenise(query))
 

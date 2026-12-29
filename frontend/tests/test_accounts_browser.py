@@ -197,3 +197,93 @@ def test_login_upload_stream_export_account_and_two_user_isolation(account_ui):
         finally:
             context.close()
             browser.close()
+
+
+def test_metadata_originals_and_full_source_settings_in_authenticated_browser(account_ui):
+    url, api, data = account_ui
+    admin = api.post("/api/v1/auth/login", json={"username": "admin", "password": PASSWORD}).json()
+    alice = api.post("/api/v1/auth/login", json={"username": "alice", "password": PASSWORD}).json()
+    header = {"Authorization": "Bearer " + alice["access_token"]}
+    directory = data / "watched-source"
+    directory.mkdir(exist_ok=True)
+    (directory / "watched.txt").write_text("Friday is the release date.", encoding="utf-8")
+    assert api.patch(
+        "/api/v1/auth/users/" + alice["user"]["user_id"],
+        headers={"Authorization": "Bearer " + admin["access_token"]},
+        json={"source_roots": [str(directory)]},
+    ).is_success
+    doc = api.post(
+        "/api/v1/documents",
+        headers=header,
+        files={"file": ("metadata-review.txt", b"Friday metadata acceptance", "text/plain")},
+    ).json()
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        page = browser.new_page(locale="en-GB")
+        page.set_default_timeout(15000)
+        try:
+            page.goto(url + "/login")
+            page.locator('input[name="username"]').fill("alice")
+            page.locator('input[name="password"]').fill(PASSWORD)
+            page.get_by_role("button", name="Sign in / Anmelden").click()
+            expect(page.locator('#active-chat-marker [data-ready="true"]')).to_be_attached()
+            page.locator("#language").get_by_label("English", exact=True).check()
+            page.get_by_role("tab", name="Library", exact=True).click()
+            page.locator("#document-table").get_by_text(
+                "metadata-review.txt", exact=True
+            ).last.click()
+            page.locator("#document-metadata-panel").get_by_text(
+                "Document metadata", exact=True
+            ).click()
+            expect(page.locator("#document-metadata")).to_contain_text("embed:test")
+            page.locator("#document-tags textarea").fill("Reviewed\nImportant")
+            page.locator("#save-document-metadata").click()
+            expect(page.locator("#document-metadata")).to_contain_text("Reviewed, Important")
+            expect(page.locator("#document-tags textarea")).to_have_value("Reviewed\nImportant")
+            assert page.request.get(url + "/account/document/" + doc["document_id"]).status == 200
+            page.get_by_text("Metadata filters", exact=True).click()
+            page.get_by_label("Tag", exact=True).fill("missing-tag")
+            page.locator("#apply-document-filters").click()
+            expect(page.locator("#document-table")).not_to_contain_text("metadata-review.txt")
+            page.get_by_role("button", name="Reset filters", exact=True).click()
+            expect(page.locator("#document-table")).to_contain_text("metadata-review.txt")
+            page.get_by_role("tab", name="Sources", exact=True).click()
+            panel = page.get_by_role("tabpanel")
+            panel.get_by_label("Name", exact=True).fill("Acceptance source")
+            panel.get_by_label("Directory path", exact=True).fill(str(directory))
+            panel.get_by_label("Automatic synchronization", exact=True).check()
+            panel.get_by_label("Sync interval (minutes)", exact=True).fill("17")
+            panel.get_by_label("Include patterns (one per line)", exact=True).fill("*.txt")
+            panel.get_by_label("Exclude patterns (one per line)", exact=True).fill("*.tmp")
+            panel.get_by_role("button", name="Add source", exact=True).click()
+            expect(page.locator("#source-table")).to_contain_text("Acceptance source")
+            current = next(
+                item
+                for item in api.get("/api/v1/sources", headers=header).json()
+                if item["name"] == "Acceptance source"
+            )
+            assert (
+                current["auto_sync"]
+                and current["sync_interval_minutes"] == 17
+                and current["include_patterns"] == ["*.txt"]
+            )
+            page.locator("#source-table").get_by_text("Acceptance source", exact=True).last.click()
+            panel.get_by_label("Automatic synchronization", exact=True).uncheck()
+            panel.get_by_label("Sync interval (minutes)", exact=True).fill("23")
+            page.locator("#save-source-settings").click()
+            page.get_by_role("button", name="Sync now", exact=True).click()
+            expect(page.locator("#source-history")).to_contain_text("ok")
+            current = api.get("/api/v1/sources/" + current["source_id"], headers=header).json()
+            assert (
+                not current["auto_sync"]
+                and current["sync_interval_minutes"] == 23
+                and current["document_count"] == 1
+            )
+            artifacts = Path(__file__).parents[2] / ".tmp" / "roadmap-ui"
+            artifacts.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(artifacts / "source-settings.png"), full_page=True)
+            page.set_viewport_size({"width": 390, "height": 844})
+            assert page.locator("body").evaluate("element => element.scrollWidth <= innerWidth")
+            page.screenshot(path=str(artifacts / "source-settings-mobile.png"), full_page=True)
+        finally:
+            browser.close()

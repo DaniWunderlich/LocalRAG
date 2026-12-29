@@ -5,7 +5,7 @@ from uuid import UUID
 
 from rag.errors import AppError
 from rag.generation.generator import generate_answer
-from rag.ingestion.parser import extract_text
+from rag.ingestion.advanced import read_document as extract_text
 from rag.knowledge_models import (
     KnowledgeAnswer,
     KnowledgeAsk,
@@ -54,7 +54,12 @@ class KnowledgeService:
             update={
                 "knowledge_base_ids": [
                     key for key in meta.knowledge_base_ids if key in self.kb_ids()
+                ],
+                "manual_knowledge_base_ids": [
+                    key for key in meta.manual_knowledge_base_ids if key in self.kb_ids()
                 ]
+                if meta.manual_knowledge_base_ids is not None
+                else None,
             }
         )
 
@@ -93,7 +98,7 @@ class KnowledgeService:
         path = self.services.registry.file_path(document_id)
         if not path.is_file():
             raise AppError("The original file is unavailable.", 404, "file_not_found")
-        pages = await asyncio.to_thread(extract_text, path, meta.content_type)
+        pages = await asyncio.to_thread(extract_text, path, meta, self.services.settings)
         total = sum(len(page.text) for page in pages)
         selected = []
         cursor = 0

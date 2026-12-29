@@ -18,7 +18,11 @@ async def chat(
     request: ChatRequest, services: Annotated[Services, Depends(get_services)]
 ) -> ChatResponse:
     """Answer with an explicitly selected or configured local completion model."""
-    settings = services.settings
+    settings = (
+        services.settings.model_copy(update=request.retrieval.model_dump(exclude_none=True))
+        if request.retrieval
+        else services.settings
+    )
     model = request.model or settings.ollama_chat_model
     if not model:
         raise AppError(

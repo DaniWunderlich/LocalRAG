@@ -14,7 +14,6 @@ from rag.api.profiles import validate_kbs
 from rag.config import Settings
 from rag.errors import AppError
 from rag.generation.generator import generate_answer, generate_answer_stream
-from rag.ingestion.indexer import index_document
 from rag.ingestion.loader import load_document
 from rag.models import (
     Conversation,
@@ -212,8 +211,8 @@ async def upload_attachment(
                     raise
             if meta.status == "indexed":
                 return meta
-            return await index_document(
-                meta,
+            return await services.queue.enqueue(
+                meta.document_id,
                 services.registry,
                 services.ollama,
                 services.qdrant,
@@ -246,6 +245,20 @@ async def detach_document(conversation_id: UUID, document_id: UUID, services: Bu
 
 def _resolve_document_ids(conversation: Conversation, services: Services) -> set[UUID]:
     """Combine private attachments with KB-filtered or full library documents."""
+    for key in conversation.document_ids:
+        meta = services.registry.get(key)
+        if meta is not None and meta.status in {"queued", "processing"}:
+            raise AppError(
+                "Attachments are still being indexed. Wait before sending this question.",
+                409,
+                "attachments_pending",
+            )
+        if meta is not None and meta.status in {"failed", "cancelled"}:
+            raise AppError(
+                "Retry or remove failed attachments before sending this question.",
+                409,
+                "attachments_failed",
+            )
     document_ids = set(conversation.document_ids)
     if conversation.use_library:
         if conversation.knowledge_base_ids:

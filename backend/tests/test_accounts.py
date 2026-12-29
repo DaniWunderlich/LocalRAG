@@ -365,3 +365,59 @@ def test_downgrade_and_owner_forgery_are_rejected(server: Harness):
             h.services.initialize_auth()
     finally:
         h.services.settings.auth_enabled = True
+
+
+def test_new_metadata_original_and_sparse_endpoints_respect_named_sharing(server):
+    h = server
+    admin = login(h)
+    alice, bob = add_user(h, admin, "alice"), add_user(h, admin, "bobby")
+    a, b = headers(alice), headers(bob)
+    document = h.client.post(
+        "/api/v1/documents",
+        headers=a,
+        files={
+            "file": ("private-identifier.txt", b"Rare fault ZX991 needs a restart.", "text/plain")
+        },
+    ).json()
+    key = document["document_id"]
+    public = document["knowledge_base_ids"][0]
+    hidden = h.client.post(
+        "/api/v1/knowledge-bases", headers=a, json={"name": "Private organization"}
+    ).json()["knowledge_base_id"]
+    assert h.client.patch(
+        f"/api/v1/documents/{key}",
+        headers=a,
+        json={"knowledge_base_ids": [public, hidden], "tags": ["Reviewed"]},
+    ).is_success
+    assert h.client.get(f"/api/v1/documents/{key}/original", headers=b).status_code == 404
+    assert h.client.get("/api/v1/documents/stats", headers=b).json()["documents"] == 0
+    assert (
+        h.client.post(
+            "/api/v1/search",
+            headers=b,
+            json={"query": "ZX991", "retrieval": {"hybrid_search": True}},
+        ).json()
+        == []
+    )
+    assert h.client.patch(
+        f"/api/v1/knowledge-bases/{public}",
+        headers=a,
+        json={"shared_with": [bob["user"]["user_id"]]},
+    ).is_success
+    visible = h.client.get(f"/api/v1/documents/{key}", headers=b).json()
+    assert visible["knowledge_base_ids"] == [public] and visible["manual_knowledge_base_ids"] == [
+        public
+    ]
+    assert (
+        h.client.get(f"/api/v1/documents/{key}/original", headers=b).content
+        == b"Rare fault ZX991 needs a restart."
+    )
+    assert (
+        h.client.patch(f"/api/v1/documents/{key}", headers=b, json={"tags": ["stolen"]}).status_code
+        == 403
+    )
+    hits = h.client.post(
+        "/api/v1/search", headers=b, json={"query": "ZX991", "retrieval": {"hybrid_search": True}}
+    ).json()
+    assert len(hits) == 1 and hits[0]["document_id"] == key
+    assert h.client.get("/api/v1/documents/stats", headers=b).json()["tags"] == {"Reviewed": 1}

@@ -1,0 +1,18 @@
+# Optional structured parser. Populate a local model directory before enabling.
+# No UI, published port, remote model services or automatic Hub downloads.
+services:
+  docling:
+    image: quay.io/docling-project/docling-serve:v1.21.0
+    profiles: [docling]
+    environment:
+      DOCLING_SERVE_ARTIFACTS_PATH: /models
+      DOCLING_SERVE_ENABLE_UI: "false"
+      DOCLING_SERVE_ENABLE_REMOTE_SERVICES: "false"
+      HF_HUB_OFFLINE: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      DOCLING_SERVE_API_KEY: "${DOCLING_API_KEY:-}"
+    volumes:
+      - "${DOCLING_MODELS_DIRECTORY:-../data/docling-models}:/models:ro"
+    mem_limit: "${DOCLING_MEMORY_LIMIT:-8g}"
+    cpus: "${DOCLING_CPUS:-4.0}"
+    restart: unless-stopped

@@ -39,7 +39,9 @@ def build_chat_tools(
             label="Response language", max_length=80, placeholder="Auto, Deutsch, English…"
         )
         with gr.Accordion("Retrieval overrides", open=False):
-            gr.Markdown("Inherit uses the backend default. BM25 reranks the dense candidates.")
+            gr.Markdown(
+                "Inherit uses the backend default. Hybrid searches all allowed chunks with BM25; the optional reranker sorts the merged candidates."
+            )
             hybrid = gr.Dropdown(
                 label="Hybrid search", choices=["inherit", "on", "off"], value="inherit"
             )
@@ -172,8 +174,8 @@ def build_chat_tools(
     options = {
         "outputs": outputs,
         "api_visibility": "private",
-        "concurrency_id": "workspace",
-        "concurrency_limit": 1,
+        "concurrency_id": "tools",
+        "concurrency_limit": 2,
         "show_progress": "minimal",
     }
 

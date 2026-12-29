@@ -4,6 +4,7 @@ import os
 import tempfile
 from pathlib import Path
 from typing import cast
+from uuid import UUID
 
 os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
@@ -11,7 +12,9 @@ os.environ.setdefault("GRADIO_TEMP_DIR", str(Path(tempfile.gettempdir()) / "loca
 
 import gradio as gr
 from fastapi import FastAPI
+from fastapi.responses import Response
 
+from api_client import BackendClient, BackendError
 from configuration import upload_limit
 from identity import server_mode
 from ui import ROOT, create_workspace, reading_theme
@@ -32,6 +35,16 @@ def create_app() -> FastAPI:
         from authentication import configure_auth
 
         auth_dependency = configure_auth(app, demo)
+    else:
+
+        @app.get("/document/{document_id}")
+        def original(document_id: UUID):
+            try:
+                content, headers = BackendClient().document_original(str(document_id))
+                return Response(content, headers=headers)
+            except BackendError:
+                return Response("Original unavailable.", status_code=404)
+
     app = gr.mount_gradio_app(
         app,
         demo,
