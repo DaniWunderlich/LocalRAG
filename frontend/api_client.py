@@ -188,11 +188,13 @@ class BackendClient:
         )
 
     def compare_models(
-        self, conversation_id: str, message: str, models: list[str]
+        self, conversation_id: str | None, message: str, models: list[str]
     ) -> dict[str, Any]:
         return self.request(
             "POST",
-            f"/api/v1/conversations/{conversation_id}/compare",
+            f"/api/v1/conversations/{conversation_id}/compare"
+            if conversation_id
+            else "/api/v1/models/compare",
             json={"message": message, "models": models},
         )
 

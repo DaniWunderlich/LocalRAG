@@ -207,6 +207,10 @@ GERMAN = {
 
 GERMAN.update(
     {
+        "Comparing models…": "Modelle werden verglichen…",
+        "Enter a comparison question.": "Gib eine Frage für den Modellvergleich ein.",
+        "Choose two different local models.": "Wähle zwei unterschiedliche lokale Modelle.",
+        "Without a saved chat, compare general answers. With a chat selected, use its history, document scope and settings.": "Ohne gespeicherten Chat werden allgemeine Antworten verglichen. Bei ausgewähltem Chat werden dessen Verlauf, Dokumentauswahl und Einstellungen verwendet.",
         "Shared source": "Freigegebene Quelle",
         "### Source settings": "### Quelleneinstellungen",
         "Select a source to edit its settings, or enter details and choose Add source. Changes apply on the next sync.": "Wähle eine Quelle zum Bearbeiten aus oder gib Daten ein und wähle Quelle hinzufügen. Änderungen gelten ab der nächsten Synchronisation.",
