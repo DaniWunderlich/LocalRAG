@@ -1,15 +1,18 @@
 """Validated environment configuration for the single-instance application."""
 
 from pathlib import Path
+from uuid import UUID
 
-from pydantic import AnyHttpUrl, Field, model_validator
+from pydantic import AnyHttpUrl, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     """Load configuration once during application startup."""
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore", str_strip_whitespace=True)
+    model_config = SettingsConfigDict(
+        env_file=".env", extra="ignore", str_strip_whitespace=True, hide_input_in_errors=True
+    )
 
     ollama_base_url: AnyHttpUrl = AnyHttpUrl("http://localhost:11434")
     ollama_chat_model: str = ""
@@ -36,10 +39,46 @@ class Settings(BaseSettings):
     query_rewrite: bool = False
     rag_min_score: float = Field(default=0.0, ge=0.0, le=1.0)
     rag_reranker: str = Field(default="none", pattern=r"^(none|bm25)$")
+    knowledge_service_enabled: bool = False
+    knowledge_service_token: SecretStr = Field(default=SecretStr(""), repr=False)
+    knowledge_service_write_token: SecretStr = Field(default=SecretStr(""), repr=False)
+    internal_api_token: SecretStr = Field(default=SecretStr(""), repr=False)
+    knowledge_service_kb_ids: list[UUID] = Field(default_factory=list)
+    knowledge_service_allowed_hosts: list[str] = Field(
+        default_factory=lambda: ["localhost", "127.0.0.1", "[::1]", "backend"]
+    )
 
     @model_validator(mode="after")
     def validate_overlap(self) -> Settings:
         """Reject chunk configurations that cannot make progress."""
         if self.rag_chunk_overlap >= self.rag_chunk_size:
             raise ValueError("RAG_CHUNK_OVERLAP must be smaller than RAG_CHUNK_SIZE.")
+        if self.knowledge_service_enabled:
+            tokens = [
+                self.internal_api_token.get_secret_value(),
+                self.knowledge_service_token.get_secret_value(),
+            ]
+            write = self.knowledge_service_write_token.get_secret_value()
+            if write:
+                tokens.append(write)
+            if any(
+                not 32 <= len(token) <= 512
+                or not token.isascii()
+                or any(char.isspace() for char in token)
+                for token in tokens
+            ):
+                raise ValueError(
+                    "Knowledge service tokens must contain at least 32 characters without whitespace."
+                )
+            if len(tokens) != len(set(tokens)):
+                raise ValueError("Internal, read and write tokens must be different.")
+            if not self.knowledge_service_allowed_hosts or any(
+                not host
+                or any(char.isspace() or char in "/*?#@" for char in host)
+                or (":" in host and host not in {"::1", "[::1]"})
+                for host in self.knowledge_service_allowed_hosts
+            ):
+                raise ValueError(
+                    "Configure explicit knowledge-service hostnames without wildcards, schemes or ports."
+                )
         return self

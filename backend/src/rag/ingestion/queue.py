@@ -37,12 +37,14 @@ class IndexQueue:
         ollama: OllamaClient,
         qdrant: QdrantProvider,
         settings: Settings,
+        *,
+        force: bool = False,
     ) -> DocumentMeta:
         """Index immediately and return the final metadata."""
         meta = registry.get(document_id)
         if meta is None:
             raise AppError("Document not found.", 404, "document_not_found")
-        if meta.status == "indexed":
+        if meta.status == "indexed" and not force:
             return meta
         processing = meta.model_copy(
             update={"status": "processing", "error": None, "chunk_count": 0}
@@ -87,12 +89,14 @@ class AsyncIndexQueue(IndexQueue):
         ollama: OllamaClient,
         qdrant: QdrantProvider,
         settings: Settings,
+        *,
+        force: bool = False,
     ) -> DocumentMeta:
         """Mark as queued and schedule for background processing."""
         meta = registry.get(document_id)
         if meta is None:
             raise AppError("Document not found.", 404, "document_not_found")
-        if meta.status == "indexed":
+        if meta.status == "indexed" and not force:
             return meta
         queued = meta.model_copy(update={"status": "queued", "error": None, "chunk_count": 0})
         registry.save(queued)

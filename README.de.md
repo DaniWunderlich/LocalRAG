@@ -33,6 +33,10 @@ Aktueller Release: **v0.8.0** – [Änderungsübersicht](CHANGELOG.md) (auf Engl
   einer Nachricht, bearbeite Benutzernachrichten oder generiere Antworten in einem
   neuen Zweig. Exportiere Chats mit ihren Quellen als Markdown oder JSON.
 - Vergleiche zwei installierte lokale Modelle, ohne den Chatverlauf zu verändern.
+- Gib ausgewählte Wissensdatenbanken optional über eine **token-geschützte REST-API
+  und einen MCP-Server** für lokale Tools und Automatisierungen frei. Private Chats
+  und Anhänge bleiben außerhalb dieser Schnittstelle. Siehe den
+  [Integrationsleitfaden](INTEGRATION.de.md).
 - Fasse ausgewählte indexierte Dokumente zusammen, vergleiche sie oder extrahiere
   Informationen als Markdown, Tabelle oder validiertes JSON. Zu große Auswahlen
   erzeugen einen Kontexthinweis, statt unbemerkt Dokumentteile auszulassen.
@@ -80,9 +84,9 @@ manuelle Migration oder zusätzliche Dienste erforderlich.
 
 ## Entwicklungsstand
 
-Slices 1–5 sind in `main` integriert; Slice 6 ergänzt Assistenten und Chat-Werkzeuge.
-Slices 7 (Knowledge Service/MCP) und 8 (Serverbetrieb/Sicherheit/Mehrbenutzerbetrieb)
-stehen noch aus. Frühere Roadmap-Ziele haben Restlücken: OCR/Docling fehlt, die
+Slices 1–6 sind in `main` integriert; Slice 7 ergänzt Wissensschnittstelle und MCP.
+Slice 8 (Serverbetrieb, Backup/Restore, Sicherheit und Mehrbenutzerbetrieb) steht
+noch aus. Frühere Roadmap-Ziele haben Restlücken: OCR/Docling fehlt, die
 Metadaten-/Tagverwaltung ist eingeschränkt, und für hybride Suche fehlt ein
 unabhängiger Sparse-Suchlauf. Reale Modell-Evaluationsergebnisse sind nicht publiziert.
 
@@ -199,7 +203,9 @@ erfordert eine kontrollierte Neuindexierung.
 Bibliotheksuploads werden im Hintergrund indexiert; private Chat-Anhänge werden
 noch synchron verarbeitet. Antworten werden gestreamt. Große Dokumente oder
 langsamere Modelle können Zeit benötigen. Das Backend läuft als einzelne Instanz
-und serialisiert Änderungen pro Chat. OCR und Authentifizierung sind nicht enthalten. Quellenauszüge zeigen
+und serialisiert Änderungen pro Chat. OCR und Mehrbenutzerkonten sind nicht enthalten.
+Die optionale Wissensschnittstelle verwendet getrennte Betreiber-/Lese-/Schreibtokens
+und ausdrückliche KB-Freigaben. Quellenauszüge zeigen
 die dem Modell bereitgestellten Belege; die Antwortqualität und die korrekte
 Quellenangabe hängen weiterhin vom gewählten Modell ab.
 
