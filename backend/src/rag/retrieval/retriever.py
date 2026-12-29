@@ -8,9 +8,10 @@ from uuid import UUID
 from rag.config import Settings
 from rag.errors import AppError
 from rag.ingestion.chunker import count_tokens
-from rag.models import Source
+from rag.models import HistoryMessage, Source
 from rag.providers.ollama import OllamaClient
 from rag.providers.qdrant import QdrantProvider
+from rag.retrieval.reranker import apply_min_score, bm25_rerank, deduplicate_sources
 from rag.storage.documents import DocumentRegistry
 
 logger = logging.getLogger(__name__)
@@ -24,14 +25,28 @@ async def retrieve_chunks(
     registry: DocumentRegistry,
     settings: Settings,
     document_ids: set[UUID] | None = None,
+    history: list[HistoryMessage] | None = None,
 ) -> list[Source]:
     """Embed a question and search only successfully indexed document IDs.
 
     When document_ids is None, all indexed library documents are searched.
     Pass an explicit set (possibly empty) to restrict to private attachments
     or a KB-resolved subset; an empty set returns no results.
+
+    When settings.query_rewrite is True, follow-up questions are reformulated
+    into standalone queries using the conversation history.
+    When settings.hybrid_search is True, BM25 reranking and RRF fusion are
+    applied on a wider candidate set before returning the final top_k results.
     """
     started = perf_counter()
+
+    # 1 ── Optionally rewrite the query for follow-up questions
+    effective_query = query
+    if settings.query_rewrite and history:
+        from rag.retrieval.query_rewriter import rewrite_query  # noqa: PLC0415
+
+        effective_query = await rewrite_query(query, history, settings.ollama_chat_model, ollama)
+
     if document_ids is not None:
         ids = [
             meta.document_id
@@ -46,15 +61,20 @@ async def retrieve_chunks(
         ]
     if not ids:
         return []
+
     info = await ollama.model_info(settings.ollama_embedding_model, "embedding")
-    vectors = await ollama.embed(info.name, [query])
+    vectors = await ollama.embed(info.name, [effective_query])
     if not await qdrant.ensure_collection(info, len(vectors[0]), create=False):
         raise AppError(
             "The document index is missing. Rebuild it from the original documents.",
             409,
             "index_missing",
         )
-    sources = await qdrant.search(vectors[0], top_k, info, ids)
+
+    # 2 ── Dense retrieval (wider candidate set when hybrid search is enabled)
+    candidate_k = top_k * 3 if settings.hybrid_search else top_k
+    sources = await qdrant.search(vectors[0], candidate_k, info, ids)
+
     current = await ollama.model_info(settings.ollama_embedding_model, "embedding")
     if current.digest != info.digest:
         raise AppError(
@@ -62,11 +82,31 @@ async def retrieve_chunks(
             409,
             "embedding_mismatch",
         )
+
+    # 3 ── Apply minimum relevance score threshold
+    sources = apply_min_score(sources, settings.rag_min_score)
+
+    # 4 ── Hybrid reranking with BM25 + RRF
+    if settings.hybrid_search and sources:
+        sources = bm25_rerank(effective_query, sources, bm25_weight=settings.hybrid_bm25_weight)
+
+    # 5 ── BM25-only reranker (without density hybrid)
+    elif settings.rag_reranker == "bm25" and sources:
+        sources = bm25_rerank(effective_query, sources, bm25_weight=1.0)
+
+    # 6 ── Deduplicate overlapping chunks
+    sources = deduplicate_sources(sources)
+
+    # 7 ── Trim to requested top_k
+    sources = sources[:top_k]
+
     logger.info(
         "retrieval_completed",
         extra={
             "duration_ms": round((perf_counter() - started) * 1000),
             "result_count": len(sources),
+            "hybrid": settings.hybrid_search,
+            "reranker": settings.rag_reranker,
         },
     )
     return sources

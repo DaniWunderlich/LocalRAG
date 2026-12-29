@@ -27,6 +27,15 @@ class Settings(BaseSettings):
     document_storage_path: Path = Path("data/documents")
     max_indexing_workers: int = Field(default=2, ge=1, le=16)
     parser_provider: str = Field(default="default", pattern=r"^(default|docling)$")
+    # RAG pipeline settings
+    chunking_strategy: str = Field(
+        default="fixed_size", pattern=r"^(fixed_size|recursive|section_based)$"
+    )
+    hybrid_search: bool = False
+    hybrid_bm25_weight: float = Field(default=0.3, ge=0.0, le=1.0)
+    query_rewrite: bool = False
+    rag_min_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    rag_reranker: str = Field(default="none", pattern=r"^(none|bm25)$")
 
     @model_validator(mode="after")
     def validate_overlap(self) -> Settings:
