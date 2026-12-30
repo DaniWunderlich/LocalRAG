@@ -141,7 +141,8 @@ html[lang="de"] #transcript .user-row::before { content:"DU"; }
 .thinking-dots i:nth-child(3) { animation-delay:.36s; }
 @keyframes rag-thinking { 0%,80%,100% { opacity:.4; transform:translateY(0); } 40% { opacity:1; transform:translateY(-3px); } }
 #composer [data-testid="submit-button"][aria-disabled="true"], #composer [data-testid="upload-button"][aria-disabled="true"] { opacity:.45; cursor:wait; }
-#chat-settings { position:fixed; z-index:2000; top:50%; left:50%; transform:translate(-50%,-50%); width:min(500px,calc(100vw - 32px)); max-height:calc(100dvh - 32px); overflow:auto; padding:24px; border:1px solid var(--rag-border); border-radius:8px; background:var(--rag-surface); box-shadow:0 0 0 100vmax #0005; }
+/* Fixed dropdowns use viewport coordinates; keep their dialog ancestor untransformed. */
+#chat-settings { position:fixed; z-index:2000; inset:0; margin:auto; height:fit-content; width:min(500px,calc(100vw - 32px)); max-height:calc(100dvh - 32px); overflow:auto; padding:24px; border:1px solid var(--rag-border); border-radius:8px; background:var(--rag-surface); box-shadow:0 0 0 100vmax #0005; }
 button:focus-visible, a:focus-visible, input:focus-visible, [tabindex]:focus-visible { outline:2px solid var(--rag-accent) !important; outline-offset:2px; }
 .skip-link { position:absolute; left:-10000px; }
 .skip-link:focus { position:static; }

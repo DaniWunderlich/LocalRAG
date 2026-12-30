@@ -4,6 +4,8 @@
 
 ### UI language and guidance
 
+- Keep the chat-model dropdown anchored to its field in the settings dialog,
+  including short/scrolled windows and high-density displays.
 - Complete German library/source labels, status messages and selectable options;
   language switching retains user content and the original API option values.
 - Place the clear-chat-view icon beside settings and library controls in the
