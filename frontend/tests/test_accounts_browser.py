@@ -294,7 +294,9 @@ def test_library_knowledge_base_selection_rename_and_create_without_errors(accou
             assert updated["name"] == name + " renamed"
             assert updated["description"] == "Updated description"
             editor.fill(name + " created")
-            page.locator("#kb-panel").get_by_role("button", name="Create", exact=True).click()
+            page.locator("#kb-panel").get_by_role(
+                "button", name="Erstellen" if language == "de" else "Create", exact=True
+            ).click()
             expect(page.locator("#kb-table")).to_contain_text(name + " created")
             expect(editor).to_have_value("")
             expect(errors).to_have_count(0)

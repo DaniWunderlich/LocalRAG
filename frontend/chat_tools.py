@@ -9,6 +9,7 @@ from typing import Any
 import gradio as gr
 
 from api_client import BackendError
+from guidance import TEMPERATURE_HELP
 from identity import server_mode
 from localization import translate
 from workspace import Session, Workspace, read_draft
@@ -34,7 +35,15 @@ def build_chat_tools(
         model = gr.Dropdown(label="Chat model", choices=[], interactive=True)
         kbs = gr.CheckboxGroup(label="Knowledge bases to search", choices=[], interactive=True)
         with gr.Row():
-            temperature = gr.Slider(0, 1, step=0.05, value=0.2, label="Temperature")
+            temperature = gr.Slider(
+                0,
+                1,
+                step=0.05,
+                value=0.2,
+                label="Temperature",
+                info=TEMPERATURE_HELP,
+                elem_id="assistant-temperature",
+            )
             top_k = gr.Slider(1, 20, step=1, value=5, label="Maximum source excerpts")
         language = gr.Textbox(
             label="Response language", max_length=80, placeholder="Auto, Deutsch, English…"

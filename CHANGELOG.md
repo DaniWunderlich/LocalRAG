@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### UI language and guidance
+
+- Complete German library/source labels, status messages and selectable options;
+  language switching retains user content and the original API option values.
+- Place the clear-chat-view icon beside settings and library controls in the
+  composer, retaining saved conversations and drafts.
+- Explain every library accordion at the top of its expanded content and in a
+  hover tooltip when collapsed, with accessible descriptions.
+- Explain Light/Dark/System appearance and add consistent temperature guidance
+  to new-chat defaults, chat settings and assistant profiles. Low temperature
+  reduces variation; it does not guarantee factual accuracy.
+
 ### Roadmap completion — remaining requirements from slices 2–5
 
 - Editable document tags and KB assignments, metadata and source filters,
