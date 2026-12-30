@@ -24,6 +24,82 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.mark.parametrize(
+    "width,height,scale,mode",
+    [
+        (1440, 1000, 1, "Light"),
+        (1048, 939, 1.25, "Dark"),
+        (695, 776, 1, "Light"),
+        (390, 540, 1, "Dark"),
+    ],
+)
+def test_chat_settings_model_dropdown_stays_next_to_its_field(
+    isolated_ui, width, height, scale, mode
+):
+    url, backend = isolated_ui
+    backend.chats.clear()
+    backend.documents.clear()
+    names = [
+        "gemma4-31b-hermes-16k:latest",
+        "gemma4-31b-hermes:latest",
+        "gemma4:12b-it-qat",
+        *[f"local-model-{index}:latest" for index in range(20)],
+    ]
+    key = backend.create(names[0], 5, 0.2)["conversation_id"]
+    models = {
+        "models": names,
+        "default_model": names[0],
+        "defaults": {"top_k": 5, "temperature": 0.2, "max_upload_bytes": 20971520},
+    }
+    with (
+        patch.object(BackendClient, "models", return_value=models),
+        sync_playwright() as playwright,
+    ):
+        browser = playwright.chromium.launch()
+        page = browser.new_page(
+            viewport={"width": width, "height": height}, device_scale_factor=scale, locale="en-GB"
+        )
+        try:
+            page.goto(url + "?chat=" + key)
+            expect(page.locator('#active-chat-marker [data-ready="true"]')).to_be_attached()
+            page.locator("#appearance").get_by_label(mode, exact=True).check()
+            page.locator("#language").get_by_label("Deutsch", exact=True).check()
+            page.locator("#composer textarea").fill("Preserve this unsent draft")
+            page.locator("#composer-settings").click()
+            dialog = page.locator("#chat-settings")
+            expect(dialog).to_be_visible()
+            model = dialog.get_by_label("Chat-Modell", exact=True)
+            expect(model).to_have_value(names[0])
+            if dialog.evaluate("element => element.scrollHeight > element.clientHeight"):
+                dialog.evaluate("element => element.scrollTop = 24")
+            model.click()
+            menu = dialog.get_by_role("listbox")
+            expect(menu).to_be_visible()
+            expect(menu.locator("..")).to_have_css("opacity", "1")
+            artifacts = Path(__file__).parents[2] / ".tmp" / "model-dropdown"
+            artifacts.mkdir(parents=True, exist_ok=True)
+            page.screenshot(
+                path=str(artifacts / f"models-{width}-{height}-{mode}.png"), animations="disabled"
+            )
+            anchor, popup = model.bounding_box(), menu.bounding_box()
+            assert anchor and popup
+            gap = min(
+                abs(popup["y"] - anchor["y"] - anchor["height"]),
+                abs(anchor["y"] - popup["y"] - popup["height"]),
+            )
+            assert gap <= 16, {"anchor": anchor, "popup": popup, "gap": gap}
+            assert abs(popup["x"] - anchor["x"]) <= 16
+            assert popup["y"] >= 0 and popup["y"] + popup["height"] <= height
+            menu.get_by_role("option", name=names[1], exact=True).click()
+            expect(model).to_have_value(names[1])
+            dialog.get_by_role("button", name="Änderungen speichern", exact=True).click()
+            expect(dialog).to_be_hidden()
+            assert backend.chats[key]["model"] == names[1]
+            expect(page.locator("#composer textarea")).to_have_value("Preserve this unsent draft")
+        finally:
+            browser.close()
+
+
+@pytest.mark.parametrize(
     "width,mode,language",
     [(1440, "Light", "de"), (1440, "Dark", "en"), (390, "Dark", "de"), (390, "Light", "en")],
 )
